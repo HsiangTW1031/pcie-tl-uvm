@@ -1,0 +1,190 @@
+Magic 271485
+Revision Verdi_O-2018.09
+
+; pcie_axi.rc - nWave signal groups for the AXI bridge UVM testbench (template)
+; make -f Makefile.axi verdi TEST=<test> SEED=<seed> fills in the full path of the
+; fsdb and loads the result (verdi_axi_signals.rc). The groups follow section 15
+; of docs/stage2_axi_bridge.md: from top to bottom in the direction of the data
+; flow (S_AXI AW/W/B -> req + wd -> link TX -> link RX -> cpl -> S_AXI AR/R),
+; each with the internal signals that section 15 points at (u_requester
+; p_pending / p_valid / rsv_total, u_tx sel_np / cpl_p_ahead, exp_bc / exp_la,
+; link_fell bookkeeping, inbound wr_out / wr_ahead / return queue), then the
+; inbound M_AXI side, APB / interrupts and the TL error / configuration outputs.
+
+; signal spacing:
+signalSpacing 5
+
+; toolbar current search type
+curSTATUS ByChange
+addGroup "Clock / reset / link / irq"
+activeDirFile "" "@FSDB@"
+addSignal -h 15 /tb_axi_top/clk
+addSignal -h 15 /tb_axi_top/rst_n
+addSignal -h 15 /tb_axi_top/link_if/link_up
+addSignal -h 15 /tb_axi_top/p_if/irq
+addGroup "1 S_AXI write: AW / W / B"
+addSignal -h 15 /tb_axi_top/s_if/awvalid
+addSignal -h 15 /tb_axi_top/s_if/awready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/awid[15:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/awaddr[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/awlen[7:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/awsize[2:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/awburst[1:0]
+addSignal -h 15 /tb_axi_top/s_if/awlock
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/awcache[3:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/awprot[2:0]
+addSignal -h 15 /tb_axi_top/s_if/wvalid
+addSignal -h 15 /tb_axi_top/s_if/wready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/wdata[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/wstrb[3:0]
+addSignal -h 15 /tb_axi_top/s_if/wlast
+addSignal -h 15 /tb_axi_top/s_if/bvalid
+addSignal -h 15 /tb_axi_top/s_if/bready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/bid[15:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/bresp[1:0]
+addGroup "1b Outbound write internals (segments, link_fell)"
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_ob_wr/seg_cnt[2:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_ob_wr/inflight[4:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_ob_wr/kill_cnt[4:0]
+addSignal -h 15 /tb_axi_top/dut/u_ob_wr/failed
+addSignal -h 15 /tb_axi_top/dut/u_ob_wr/hd_fail
+addGroup "2 req + wd (bridge -> TL requester)"
+addSignal -h 15 /tb_axi_top/req_if/req_valid
+addSignal -h 15 /tb_axi_top/req_if/req_ready
+addSignal -h 15 /tb_axi_top/req_if/req_wr
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/req_if/req_addr[63:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/req_if/req_len[10:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/req_if/req_first_be[3:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/req_if/req_last_be[3:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/req_if/req_tag[4:0]
+addSignal -h 15 /tb_axi_top/req_if/wd_valid
+addSignal -h 15 /tb_axi_top/req_if/wd_ready
+addSignal -h 15 /tb_axi_top/req_if/wd_last
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/req_if/wd_data[31:0]
+addSignal -h 15 /tb_axi_top/dut/u_tl/u_requester/p_pending
+addSignal -h 15 /tb_axi_top/dut/u_tl/u_requester/p_valid
+addGroup "3 Link TX (DUT -> RC)"
+addSignal -h 15 /tb_axi_top/link_if/tx_valid
+addSignal -h 15 /tb_axi_top/link_if/tx_ready
+addSignal -h 15 /tb_axi_top/link_if/tx_sop
+addSignal -h 15 /tb_axi_top/link_if/tx_eop
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/link_if/tx_data[31:0]
+addSignal -h 15 /tb_axi_top/dut/u_tl/u_tx/sel_np
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_tl/u_tx/cpl_p_ahead[7:0]
+addGroup "4 Link RX (RC -> DUT)"
+addSignal -h 15 /tb_axi_top/link_if/rx_valid
+addSignal -h 15 /tb_axi_top/link_if/rx_ready
+addSignal -h 15 /tb_axi_top/link_if/rx_sop
+addSignal -h 15 /tb_axi_top/link_if/rx_eop
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/link_if/rx_data[31:0]
+addGroup "5 cpl / cto (TL requester -> bridge)"
+addSignal -h 15 /tb_axi_top/req_if/cpl_valid
+addSignal -h 15 /tb_axi_top/req_if/cpl_ready
+addSignal -h 15 /tb_axi_top/req_if/cpl_sop
+addSignal -h 15 /tb_axi_top/req_if/cpl_eop
+addSignal -h 15 /tb_axi_top/req_if/cpl_last
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/req_if/cpl_tag[4:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/req_if/cpl_status[2:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/req_if/cpl_byte_count[12:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/req_if/cpl_lower_addr[6:0]
+addSignal -h 15 /tb_axi_top/req_if/cpl_poisoned
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/req_if/cpl_data[31:0]
+addSignal -h 15 /tb_axi_top/req_if/cto_valid
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/req_if/cto_tag[4:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_ob_rd/exp_bc[12:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_ob_rd/exp_la[6:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_ob_rd/rb_used[9:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_tl/u_requester/rsv_total[15:0]
+addGroup "6 S_AXI read: AR / R"
+addSignal -h 15 /tb_axi_top/s_if/arvalid
+addSignal -h 15 /tb_axi_top/s_if/arready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/arid[15:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/araddr[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/arlen[7:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/arsize[2:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/arburst[1:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/arcache[3:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/arprot[2:0]
+addSignal -h 15 /tb_axi_top/s_if/rvalid
+addSignal -h 15 /tb_axi_top/s_if/rready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/rid[15:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/rdata[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/s_if/rresp[1:0]
+addSignal -h 15 /tb_axi_top/s_if/rlast
+addGroup "7 Inbound: TL target (BAR0) side"
+addSignal -h 15 /tb_axi_top/tgt_if/wr_valid
+addSignal -h 15 /tb_axi_top/tgt_if/wr_ready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/tgt_if/wr_addr[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/tgt_if/wr_data[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/tgt_if/wr_be[3:0]
+addSignal -h 15 /tb_axi_top/tgt_if/rd_valid
+addSignal -h 15 /tb_axi_top/tgt_if/rd_ready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/tgt_if/rd_addr[31:0]
+addSignal -h 15 /tb_axi_top/tgt_if/rdata_valid
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/tgt_if/rdata[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_ib/wr_out[3:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_ib/wr_ahead[3:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_ib/rd_out[3:0]
+addSignal -h 15 /tb_axi_top/dut/u_ib/sq_head_syn
+addGroup "8 M_AXI write"
+addSignal -h 15 /tb_axi_top/m_if/awvalid
+addSignal -h 15 /tb_axi_top/m_if/awready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/awid[15:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/awaddr[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/awlen[7:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/awsize[2:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/awburst[1:0]
+addSignal -h 15 /tb_axi_top/m_if/awlock
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/awcache[3:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/awprot[2:0]
+addSignal -h 15 /tb_axi_top/m_if/wvalid
+addSignal -h 15 /tb_axi_top/m_if/wready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/wdata[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/wstrb[3:0]
+addSignal -h 15 /tb_axi_top/m_if/wlast
+addSignal -h 15 /tb_axi_top/m_if/bvalid
+addSignal -h 15 /tb_axi_top/m_if/bready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/bid[15:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/bresp[1:0]
+addGroup "9 M_AXI read"
+addSignal -h 15 /tb_axi_top/m_if/arvalid
+addSignal -h 15 /tb_axi_top/m_if/arready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/arid[15:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/araddr[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/arlen[7:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/arsize[2:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/arburst[1:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/arcache[3:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/arprot[2:0]
+addSignal -h 15 /tb_axi_top/m_if/rvalid
+addSignal -h 15 /tb_axi_top/m_if/rready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/rid[15:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/rdata[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/m_if/rresp[1:0]
+addSignal -h 15 /tb_axi_top/m_if/rlast
+addGroup "10 APB / interrupts"
+addSignal -h 15 /tb_axi_top/p_if/psel
+addSignal -h 15 /tb_axi_top/p_if/penable
+addSignal -h 15 /tb_axi_top/p_if/pwrite
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/p_if/paddr[11:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/p_if/pprot[2:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/p_if/pwdata[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/p_if/pstrb[3:0]
+addSignal -h 15 /tb_axi_top/p_if/pready
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/p_if/prdata[31:0]
+addSignal -h 15 /tb_axi_top/p_if/pslverr
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_regs/int_status_q[21:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/dut/u_regs/int_enable_q[21:0]
+addGroup "11 TL errors / configuration"
+addSignal -h 15 /tb_axi_top/tgt_if/err_malformed
+addSignal -h 15 /tb_axi_top/tgt_if/err_ur
+addSignal -h 15 /tb_axi_top/tgt_if/err_unexp_cpl
+addSignal -h 15 /tb_axi_top/tgt_if/err_poisoned
+addSignal -h 15 /tb_axi_top/tgt_if/err_cpl_timeout
+addSignal -h 15 /tb_axi_top/tgt_if/cfg_mem_en
+addSignal -h 15 /tb_axi_top/tgt_if/cfg_bus_master_en
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/tgt_if/cfg_completer_id[15:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_axi_top/tgt_if/cfg_mps[2:0]
+
+; active file of getSignalForm
+activeDirFile "" "@FSDB@"

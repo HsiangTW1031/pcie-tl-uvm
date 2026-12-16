@@ -33,7 +33,9 @@ tb/uvm/              UVM 環境（package: pcie_tl_uvm_pkg）
   test/              tests
 tb/smoke/            不需 UVM 的 directed smoke test
 tb/tb_top.sv         UVM testbench top
-sim/                 Makefile（VCS）、Makefile.verilator、filelists
+rtl/axi/             Stage 2 AXI4 / APB bridge（pcie_tl_axi_top 為頂層，內含未修改的 pcie_tl_top）
+tb/axi/              Stage 2 bridge 的 UVM 環境、directed smoke、bind SVA
+sim/                 Makefile（VCS）、Makefile.verilator、filelists；Stage 2 為 Makefile.axi*、rtl_axi.f、tb_axi.f、pcie_axi.rc
 docs/                架構設計書 (architecture.md)、Testplan、Code review (review.md)、學習指南 (learning_guide.md)、Stage 2 AXI bridge 設計 (stage2_axi_bridge.md)
 ```
 
@@ -103,6 +105,22 @@ make -f Makefile.verilator smoke                      # directed smoke test
 make -f Makefile.verilator uvm UVM_HOME=<uvm-core>/src
 make -f Makefile.verilator uvm_run TEST=pcie_tl_mixed_test
 ```
+
+## Stage 2：AXI bridge
+
+`pcie_tl_axi_top` 在 TL 外面包一層 AXI4 slave（outbound MWr / MRd）、AXI4 master（inbound BAR0）、APB 暫存器與 ATU。
+規格、testplan 與實作差異見 [`docs/stage2_axi_bridge.md`](docs/stage2_axi_bridge.md)（附錄 C）。Stage 1 的檔案完全沒有改，上面的 TL tests 不受影響。
+
+```bash
+cd sim
+make -f Makefile.axi comp                              # 編譯 simv_axi（與 simv 分開）
+make -f Makefile.axi run TEST=pcie_axi_smoke_test SEED=1
+make -f Makefile.axi regress                           # 49 tests x seeds 1..5，結果寫入 regress_axi.log
+make -f Makefile.axi comp WAVES=1 COV=0                # 波形：之後 run 產生 <test>_<seed>.fsdb
+make -f Makefile.axi verdi TEST=pcie_axi_smoke_test SEED=1   # 載入 sim/pcie_axi.rc 的訊號群組
+```
+
+Verilator：`make -f Makefile.axi.verilator smoke`、`make -f Makefile.axi.verilator uvm UVM_HOME=<uvm-core>/src`、`make -f Makefile.axi.verilator uvm_regress`。
 
 ## 驗證架構
 

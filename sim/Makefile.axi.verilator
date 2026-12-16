@@ -1,0 +1,75 @@
+# =============================================================================
+# Verilator flow for the stage 2 AXI bridge (pcie_tl_axi_top)
+#   make -f Makefile.axi.verilator lint        verilator --lint-only -Wall on the new top
+#   make -f Makefile.axi.verilator smoke       directed test, no UVM (tb/axi/smoke), with the
+#                                              bind checkers of tb/axi/sva (--assert)
+#   make -f Makefile.axi.verilator uvm UVM_HOME=<uvm-core>/src
+#                                              UVM testbench tb_axi_top (tb/axi/uvm), with the
+#                                              interface / bind SVA (--assert) -> obj_axi/Vtb_axi
+#   make -f Makefile.axi.verilator uvm_run TEST=pcie_axi_wr_smoke_test SEED=3
+#   make -f Makefile.axi.verilator uvm_regress [SEEDS="1 2 3"]   (default seeds 1..5, 12.8)
+#   make -f Makefile.axi.verilator smoke_wr4    smoke with IB_WR_MAX = 4 (inbound write throughput)
+# Options as sim/Makefile.verilator (docs/stage2_axi_bridge.md 13.3).
+# UVM needs Verilator >= 5.03x built with a constraint solver (z3).
+# =============================================================================
+VERILATOR ?= verilator
+UVM_HOME  ?= $(HOME)/uvm-core/src
+TEST      ?= pcie_axi_smoke_test
+SEED      ?= 1
+SEEDS     ?= 1 2 3 4 5
+GPARAMS   ?=          # e.g. GPARAMS="-GOB_RSEG_MAX=2 -GOB_RBUF_DW=256 -GIB_WR_MAX=3"
+
+# AXI bridge tests (docs/stage2_axi_bridge.md 12.7)
+TESTS := pcie_axi_reg_test pcie_axi_smoke_test pcie_axi_wr_smoke_test pcie_axi_rd_smoke_test \
+         pcie_axi_wr_burst_test pcie_axi_wr_mps128_test pcie_axi_wr_strb_test pcie_axi_wr_zero_strb_test \
+         pcie_axi_wr_unaligned_test pcie_axi_hs_test pcie_axi_rd_burst_test pcie_axi_rd_mrrs_test \
+         pcie_axi_rd_split_test pcie_axi_rd_multi_id_test pcie_axi_rd_backpressure_test \
+         pcie_axi_rd_unaligned_test pcie_axi_wr_then_rd_test pcie_axi_atu_test pcie_axi_4k_test \
+         pcie_axi_ib_wr_test pcie_axi_ib_rd_test pcie_axi_ib_order_test pcie_axi_ib_attr_test \
+         pcie_axi_atu_miss_test pcie_axi_unsup_test pcie_axi_4k_cross_test pcie_axi_bme_test \
+         pcie_axi_rd_ur_test pcie_axi_rd_ca_crs_test pcie_axi_rd_poison_test pcie_axi_rd_cto_test \
+         pcie_axi_link_down_wr_test pcie_axi_link_down_rd_test pcie_axi_link_down_idle_test \
+         pcie_axi_cpl_len_test pcie_axi_ib_err_test pcie_axi_mps_change_test pcie_axi_irq_test \
+         pcie_axi_ib_en_toggle_test pcie_axi_link_pulse_test pcie_axi_mrrs_neg_test pcie_axi_reset_test \
+         pcie_axi_proto_viol_test pcie_axi_ob_rand_test pcie_axi_ib_rand_test pcie_axi_mixed_rand_test \
+         pcie_axi_fc_stress_test pcie_axi_err_rand_test pcie_axi_link_flap_rand_test
+
+COMMON := --binary --timing -j 4 --build-jobs 4 -Wno-fatal --timescale 1ns/1ps
+SVA    := ../tb/axi/sva/pcie_axi_sva_pkg.sv ../tb/axi/sva/pcie_axi_tl_chk.sv ../tb/axi/sva/pcie_axi_int_chk.sv
+
+lint:
+	$(VERILATOR) --lint-only -Wall --top-module pcie_tl_axi_top -f rtl_axi.f
+
+smoke:
+	$(VERILATOR) $(COMMON) --assert -Wno-WIDTH -Wno-lint -Wno-style \
+	  --top-module tb_axi_smoke $(GPARAMS) -Mdir obj_axi_smoke -f rtl_axi.f $(SVA) ../tb/axi/smoke/tb_axi_smoke.sv
+	./obj_axi_smoke/Vtb_axi_smoke +verilator+seed+$(SEED)
+
+smoke_wr4:
+	$(VERILATOR) $(COMMON) --assert -Wno-WIDTH -Wno-lint -Wno-style \
+	  --top-module tb_axi_smoke -GIB_WR_MAX=4 $(GPARAMS) -Mdir obj_axi_smoke_wr4 -f rtl_axi.f $(SVA) ../tb/axi/smoke/tb_axi_smoke.sv
+	./obj_axi_smoke_wr4/Vtb_axi_smoke +verilator+seed+$(SEED)
+
+uvm:
+	$(VERILATOR) $(COMMON) --assert -Wno-lint -Wno-style -Wno-SYMRSVDWORD -Wno-IGNOREDRETURN \
+	  -Wno-CONSTRAINTIGN -Wno-ZERODLY -Wno-TIMESCALEMOD -Wno-REALCVT \
+	  +define+UVM_NO_DPI +define+UVM_REPORT_DISABLE_FILE_LINE \
+	  +incdir+$(UVM_HOME) $(UVM_HOME)/uvm_pkg.sv -f rtl_axi.f -f tb_axi.f \
+	  --top-module tb_axi_top $(GPARAMS) -Mdir obj_axi -o Vtb_axi
+
+uvm_run:
+	./obj_axi/Vtb_axi +UVM_TESTNAME=$(TEST) +verilator+seed+$(SEED) | tee $(TEST)_$(SEED).log
+
+uvm_regress:
+	@rm -f regress_axi_vl.log
+	@for s in $(SEEDS); do for t in $(TESTS); do \
+	  ./obj_axi/Vtb_axi +UVM_TESTNAME=$$t +verilator+seed+$$s > $${t}_$$s.log 2>&1; \
+	  r=$$(grep -h -E "TEST (PASSED|FAILED)" $${t}_$$s.log || echo "NO RESULT"); \
+	  if grep -q -E "Assertion failed|\[SVA\]" $${t}_$$s.log; then r="TEST FAILED (assertion)"; fi; \
+	  echo "$$t seed=$$s : $$r" | tee -a regress_axi_vl.log; \
+	done; done
+
+clean:
+	rm -rf obj_axi_smoke obj_axi_smoke_wr4 obj_axi pcie_axi_*.log regress_axi_vl.log
+
+.PHONY: lint smoke smoke_wr4 uvm uvm_run uvm_regress clean

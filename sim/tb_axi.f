@@ -1,0 +1,14 @@
++incdir+../tb/uvm
++incdir+../tb/axi/uvm
+../tb/if/pcie_link_if.sv
+../tb/if/pcie_req_if.sv
+../tb/if/pcie_tgt_if.sv
+../tb/uvm/pcie_tl_uvm_pkg.sv
+../tb/axi/sva/pcie_axi_sva_pkg.sv
+../tb/axi/if/axi4_if.sv
+../tb/axi/if/apb_if.sv
+../tb/axi/if/pcie_axi_tb_ctl_if.sv
+../tb/axi/sva/pcie_axi_tl_chk.sv
+../tb/axi/sva/pcie_axi_int_chk.sv
+../tb/axi/uvm/pcie_axi_uvm_pkg.sv
+../tb/axi/tb_axi_top.sv
