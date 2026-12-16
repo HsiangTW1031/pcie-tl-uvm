@@ -20,7 +20,7 @@ typedef enum {
   ERR_BAD_TYPE         // reserved Fmt/Type encoding
 } pcie_tlp_err_e;
 
-typedef enum { EV_MALFORMED, EV_UR, EV_UNEXP_CPL } pcie_tl_event_e;
+typedef enum { EV_MALFORMED, EV_UR, EV_UNEXP_CPL, EV_POISONED } pcie_tl_event_e;
 
 localparam bit [2:0] PCIE_CPL_SC  = 3'b000;
 localparam bit [2:0] PCIE_CPL_UR  = 3'b001;

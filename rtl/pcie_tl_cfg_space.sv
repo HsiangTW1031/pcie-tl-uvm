@@ -51,6 +51,8 @@ module pcie_tl_cfg_space #(
   input  logic        ev_fatal_detected,   // received a Malformed TLP
   input  logic        ev_rcv_master_abort, // received a UR Completion
   input  logic        ev_rcv_target_abort, // received a CA Completion
+  input  logic        ev_poison_req,       // received a poisoned MWr / CfgWr0
+  input  logic        ev_poison_cpl,       // received a poisoned CplD for our own read
 
   // Decoded outputs
   output logic        mem_en,
@@ -63,7 +65,7 @@ module pcie_tl_cfg_space #(
 );
 
   localparam logic [15:0] CMD_WMASK    = 16'h0546;
-  localparam logic [15:0] STS_W1C      = 16'h3000;  // [13] RMA, [12] RTA
+  localparam logic [15:0] STS_W1C      = 16'hB100;  // [15] DPE, [13] RMA, [12] RTA, [8] MDPE
   localparam logic [15:0] DEVCTL_WMASK = 16'h78FF;
   localparam logic [15:0] DEVCTL_RST   = 16'h2810;  // MRRS=512B, RO_en, NS_en
   localparam logic [15:0] DEVSTS_W1C   = 16'h000F;
@@ -119,6 +121,13 @@ module pcie_tl_cfg_space #(
       // Error status set (has priority over RW1C clear in the same cycle)
       if (ev_rcv_master_abort) sts_q[13]   <= 1'b1;
       if (ev_rcv_target_abort) sts_q[12]   <= 1'b1;
+      // Poisoned TLP Received (no AER: reported as non-fatal)
+      if (ev_poison_req || ev_poison_cpl) begin
+        sts_q[15]   <= 1'b1;                   // Detected Parity Error
+        devsts_q[1] <= 1'b1;                   // Non-Fatal Error Detected
+      end
+      if (ev_poison_cpl && cmd_q[6])           // Parity Error Response enabled
+        sts_q[8]    <= 1'b1;                   // Master Data Parity Error
       if (ev_fatal_detected)   devsts_q[2] <= 1'b1;
       if (ev_ur_detected)      devsts_q[3] <= 1'b1;
 

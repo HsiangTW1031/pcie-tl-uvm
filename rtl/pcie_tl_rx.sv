@@ -66,6 +66,7 @@ module pcie_tl_rx
   output logic [2:0]   cpl_status,
   output logic [12:0]  cpl_byte_count,
   output logic [6:0]   cpl_lower_addr,
+  output logic         cpl_poisoned,      // completion arrived with EP=1 (data must not be trusted)
 
   // ---- Tag bookkeeping (requester) ----
   input  logic [31:0]  tag_outstanding,
@@ -83,7 +84,9 @@ module pcie_tl_rx
   output logic         err_ur,           // received unsupported request (P or NP)
   output logic         err_unexp_cpl,
   output logic         ev_rcv_ur_cpl,
-  output logic         ev_rcv_ca_cpl
+  output logic         ev_rcv_ca_cpl,
+  output logic         ev_poison_req,    // poisoned MWr / CfgWr0 received (completer side)
+  output logic         ev_poison_cpl     // poisoned CplD received for our own read (requester side)
 );
 
   // ---------------------------------------------------------------------------
@@ -166,6 +169,8 @@ module pcie_tl_rx
   logic [6:0]  cq_la;
   logic [10:0] cq_len;
   logic        cq_last;
+  logic        cq_poison;      // current completion is poisoned (EP=1)
+  logic        np_poison_q;    // current NP request is a poisoned CfgWr0 (UR completion, poisoned error)
 
   // Credits pending release at end of packet
   logic [7:0]  pend_ph, pend_nph;
@@ -180,6 +185,7 @@ module pcie_tl_rx
   logic [2:0]  h_tc;
   logic [2:0]  h_attr;
   logic        h_td;
+  logic        h_ep;
   logic [10:0] h_len;
   logic        h_has_data;
   logic [15:0] h_req_id;
@@ -198,6 +204,7 @@ module pcie_tl_rx
   assign h_tc       = hdr[0][22:20];
   assign h_attr     = {hdr[0][18], hdr[0][13:12]};
   assign h_td       = hdr[0][15];
+  assign h_ep       = hdr[0][14] && h_fmt[1];   // EP is only meaningful on TLPs with data
   assign h_len      = field_to_len(hdr[0][9:0]);
   assign h_has_data = h_fmt[1];
   assign h_req_id   = hdr[1][31:16];
@@ -309,12 +316,14 @@ module pcie_tl_rx
   assign cpl_status     = cq_sts;
   assign cpl_byte_count = cq_bc;
   assign cpl_lower_addr = cq_la;
+  assign cpl_poisoned   = cq_poison;
 
   // ---------------------------------------------------------------------------
   // Parser FSM
   // ---------------------------------------------------------------------------
   logic pkt_end;        // final word of the current packet consumed
   logic set_malformed, set_ur, set_unexp, set_rcv_ur, set_rcv_ca;
+  logic set_poison_req, set_poison_cpl;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -336,6 +345,8 @@ module pcie_tl_rx
       cq_la          <= '0;
       cq_len         <= '0;
       cq_last        <= 1'b0;
+      cq_poison      <= 1'b0;
+      np_poison_q    <= 1'b0;
       pend_ph        <= '0;
       pend_pd        <= '0;
       pend_nph       <= '0;
@@ -348,6 +359,8 @@ module pcie_tl_rx
       set_unexp      <= 1'b0;
       set_rcv_ur     <= 1'b0;
       set_rcv_ca     <= 1'b0;
+      set_poison_req <= 1'b0;
+      set_poison_cpl <= 1'b0;
     end else if (!link_up) begin
       state         <= S_IDLE;
       pkt_end       <= 1'b0;
@@ -356,8 +369,12 @@ module pcie_tl_rx
       set_unexp     <= 1'b0;
       set_rcv_ur    <= 1'b0;
       set_rcv_ca    <= 1'b0;
+      set_poison_req <= 1'b0;
+      set_poison_cpl <= 1'b0;
     end else begin
       pkt_end       <= 1'b0;
+      set_poison_req <= 1'b0;
+      set_poison_cpl <= 1'b0;
       set_malformed <= 1'b0;
       set_ur        <= 1'b0;
       set_unexp     <= 1'b0;
@@ -460,16 +477,28 @@ module pcie_tl_rx
                 wr_len_q  <= h_len;
                 wr_fbe_q  <= h_fbe;
                 wr_lbe_q  <= (h_len == 11'd1) ? h_fbe : h_lbe;
-                if (h_bar_hit) begin
-                  state <= S_MWR;
-                end else begin
+                if (!h_bar_hit) begin
                   set_ur <= 1'b1;                // posted UR: no completion
                   state  <= S_DROP;
+                end else if (h_ep) begin
+                  // Poisoned write (G-03): the data must not be used; it is
+                  // discarded and "Poisoned TLP Received" is logged.
+                  set_poison_req <= 1'b1;
+                  state          <= S_DROP;
+                end else begin
+                  state <= S_MWR;
                 end
               end
 
               K_MRD, K_CFGRD0, K_CFGWR0, K_NP_UNSUP: begin
                 np_will_push <= 1'b1;
+                np_poison_q  <= 1'b0;
+                // Poisoned CfgWr0 (G-03): discarded, completed with UR, logged
+                // as Poisoned TLP Received. A function-number UR takes precedence.
+                if (h_kind == K_CFGWR0 && h_ep && hdr[2][18:16] == completer_id[2:0]) begin
+                  np_q.ur     <= 1'b1;
+                  np_poison_q <= 1'b1;
+                end
                 if (h_kind == K_MRD && !h_bar_hit)                 np_q.ur <= 1'b1;
                 if (h_kind == K_NP_UNSUP)                          np_q.ur <= 1'b1;
                 if ((h_kind == K_CFGRD0 || h_kind == K_CFGWR0) &&
@@ -488,12 +517,14 @@ module pcie_tl_rx
                 cq_la   <= h_cpl_la;
                 cq_len  <= h_has_data ? h_len : 11'd1;
                 cq_last <= h_cpl_last;
+                cq_poison <= h_ep;
                 if (h_cpl_sts == CPL_UR) set_rcv_ur <= 1'b1;
                 if (h_cpl_sts == CPL_CA) set_rcv_ca <= 1'b1;
                 if (!h_cpl_expected) begin
                   set_unexp <= 1'b1;
                   state     <= pkt_ended ? S_IDLE : S_DROP;
                 end else begin
+                  if (h_ep) set_poison_cpl <= 1'b1;   // unexpected takes precedence
                   state     <= h_has_data ? S_CPL_DATA : S_CPL_NODATA;
                 end
               end
@@ -541,7 +572,8 @@ module pcie_tl_rx
 
         // ---------------------------------------------------------------
         S_NP_PUSH: if (np_ready) begin
-          if (np_q.ur) set_ur <= 1'b1;
+          if (np_poison_q)  set_poison_req <= 1'b1;
+          else if (np_q.ur) set_ur         <= 1'b1;
           pkt_end <= 1'b1;                         // releases nothing for pushed NP
           state   <= S_IDLE;
         end
@@ -621,5 +653,7 @@ module pcie_tl_rx
   assign err_unexp_cpl = set_unexp;
   assign ev_rcv_ur_cpl = set_rcv_ur;
   assign ev_rcv_ca_cpl = set_rcv_ca;
+  assign ev_poison_req = set_poison_req;
+  assign ev_poison_cpl = set_poison_cpl;
 
 endmodule : pcie_tl_rx

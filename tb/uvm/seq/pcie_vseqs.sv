@@ -23,17 +23,19 @@ class pcie_base_vseq extends uvm_sequence;
   endtask
 
   // Host completer, runs for the rest of the test
-  task start_host();
+  task start_host(int unsigned ep_pct = 0);
     pcie_rc_responder_seq s = pcie_rc_responder_seq::type_id::create("host");
+    s.ep_pct = ep_pct;
     fork
       s.start(p_sequencer.link_seqr, this);
     join_none
   endtask
 
-  task rc_traffic(int unsigned n, int unsigned wr_pct = 50);
+  task rc_traffic(int unsigned n, int unsigned wr_pct = 50, int unsigned ep_pct = 0);
     pcie_rc_mem_rand_seq s = pcie_rc_mem_rand_seq::type_id::create("rc_mem");
     s.num_txn = n;
     s.wr_pct  = wr_pct;
+    s.ep_pct  = ep_pct;
     s.start(p_sequencer.link_seqr, this);
   endtask
 
@@ -154,6 +156,41 @@ class pcie_app_ur_vseq extends pcie_base_vseq;
     s.addr_mask  = 64'h0000_0000_0000_F000;
     s.start(p_sequencer.req_seqr, this);
     app_traffic(40);                              // normal traffic afterwards
+    settle();
+  endtask
+endclass
+
+// -----------------------------------------------------------------------------
+// Poisoned TLPs (G-03). Two phases: Parity Error Response off, then on.
+// Each phase: directed poisoned CfgWr0 / MWr, random RC traffic with 20%
+// poisoned MWr, application DMA with 25% poisoned host CplD; then the error
+// status bits are checked against what the scoreboard predicted and cleared.
+// -----------------------------------------------------------------------------
+class pcie_poison_vseq extends pcie_base_vseq;
+  `uvm_object_utils(pcie_poison_vseq)
+  function new(string name = "pcie_poison_vseq"); super.new(name); endfunction
+  task body();
+    enumerate();
+    start_host(25);
+    for (int ph = 0; ph < 2; ph++) begin
+      int unsigned p0 = p_sequencer.sb.exp_poisoned;
+      int unsigned c0 = p_sequencer.sb.exp_poison_cpl;
+      pcie_rc_poison_dir_seq    d  = pcie_rc_poison_dir_seq::type_id::create("poison_dir");
+      pcie_rc_poison_status_seq st = pcie_rc_poison_status_seq::type_id::create("poison_sts");
+      d.per = ph[0];
+      d.start(p_sequencer.link_seqr, this);
+      fork
+        rc_traffic(cfg.num_rc_txn / 2, 50, 20);
+        app_traffic(cfg.num_app_txn / 2, 30);
+      join
+      settle();
+      st.exp_dpe  = (p_sequencer.sb.exp_poisoned > p0);
+      st.exp_nfed = st.exp_dpe;
+      st.exp_mdpe = ph[0] && (p_sequencer.sb.exp_poison_cpl > c0);
+      if (ph == 1 && !st.exp_mdpe)
+        `uvm_warning("POISON", "no poisoned completion in the PER=1 phase: MDPE set path not exercised")
+      st.start(p_sequencer.link_seqr, this);
+    end
     settle();
   endtask
 endclass

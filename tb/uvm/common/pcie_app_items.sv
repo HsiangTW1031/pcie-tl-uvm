@@ -91,6 +91,7 @@ class pcie_cpl_item extends uvm_sequence_item;
   bit [12:0] byte_count;
   bit [6:0]  lower_addr;
   bit        last;
+  bit        poisoned;     // EP=1 on the completion TLP
   bit [31:0] data[];
 
   `uvm_object_utils_begin(pcie_cpl_item)
@@ -99,6 +100,7 @@ class pcie_cpl_item extends uvm_sequence_item;
     `uvm_field_int(byte_count, UVM_ALL_ON | UVM_DEC)
     `uvm_field_int(lower_addr, UVM_ALL_ON)
     `uvm_field_int(last,       UVM_ALL_ON)
+    `uvm_field_int(poisoned,   UVM_ALL_ON)
     `uvm_field_array_int(data, UVM_ALL_ON)
   `uvm_object_utils_end
 
@@ -107,8 +109,8 @@ class pcie_cpl_item extends uvm_sequence_item;
   endfunction
 
   function string convert2string();
-    return $sformatf("APP-CPL tag=%0d sts=%0d bc=%0d la=%02h last=%0d ndw=%0d",
-                     tag, status, byte_count, lower_addr, last, data.size());
+    return $sformatf("APP-CPL tag=%0d sts=%0d bc=%0d la=%02h last=%0d ep=%0d ndw=%0d",
+                     tag, status, byte_count, lower_addr, last, poisoned, data.size());
   endfunction
 
 endclass : pcie_cpl_item

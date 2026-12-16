@@ -91,6 +91,7 @@ module pcie_tl_top
   output logic [2:0]   cpl_status,
   output logic [12:0]  cpl_byte_count,
   output logic [6:0]   cpl_lower_addr,
+  output logic         cpl_poisoned,       // EP=1 on this completion: data is not valid
 
   // ========================= Application target ============================
   output logic         tgt_wr_valid,
@@ -112,7 +113,8 @@ module pcie_tl_top
   output logic [2:0]   cfg_mps,
   output logic         err_malformed,
   output logic         err_ur,
-  output logic         err_unexp_cpl
+  output logic         err_unexp_cpl,
+  output logic         err_poisoned        // poisoned TLP received (MWr / CfgWr0 / CplD)
 );
 
   localparam int CPL_BUF_DEPTH = 32 << MPS_SUPPORTED;
@@ -166,6 +168,8 @@ module pcie_tl_top
   logic [4:0]  cfg_capture_dev;
 
   logic        ev_rcv_ur_cpl, ev_rcv_ca_cpl;
+  logic        ev_poison_req, ev_poison_cpl;
+  assign err_poisoned = ev_poison_req | ev_poison_cpl;
 
   // ---------------------------------------------------------------------------
   // Configuration space
@@ -193,6 +197,8 @@ module pcie_tl_top
     .ev_fatal_detected   (err_malformed),
     .ev_rcv_master_abort (ev_rcv_ur_cpl),
     .ev_rcv_target_abort (ev_rcv_ca_cpl),
+    .ev_poison_req       (ev_poison_req),
+    .ev_poison_cpl       (ev_poison_cpl),
     .mem_en              (mem_en),
     .bus_master_en       (bus_master_en),
     .bar0_base           (bar0_base),
@@ -245,6 +251,7 @@ module pcie_tl_top
     .cpl_status      (cpl_status),
     .cpl_byte_count  (cpl_byte_count),
     .cpl_lower_addr  (cpl_lower_addr),
+    .cpl_poisoned    (cpl_poisoned),
     .tag_outstanding (tag_outstanding),
     .tag_free_valid  (tag_free_valid),
     .tag_free        (tag_free),
@@ -256,7 +263,9 @@ module pcie_tl_top
     .err_ur          (err_ur),
     .err_unexp_cpl   (err_unexp_cpl),
     .ev_rcv_ur_cpl   (ev_rcv_ur_cpl),
-    .ev_rcv_ca_cpl   (ev_rcv_ca_cpl)
+    .ev_rcv_ca_cpl   (ev_rcv_ca_cpl),
+    .ev_poison_req   (ev_poison_req),
+    .ev_poison_cpl   (ev_poison_cpl)
   );
 
   // ---------------------------------------------------------------------------

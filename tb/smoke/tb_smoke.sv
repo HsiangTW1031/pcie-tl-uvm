@@ -42,6 +42,7 @@ module tb_smoke;
   logic [2:0]  cpl_status;
   logic [12:0] cpl_byte_count;
   logic [6:0]  cpl_lower_addr;
+  logic        cpl_poisoned, err_poisoned;
 
   logic        tgt_wr_valid, tgt_wr_ready, tgt_rd_valid, tgt_rd_ready, tgt_rdata_valid;
   logic [31:0] tgt_wr_addr, tgt_wr_data, tgt_rd_addr, tgt_rdata;
@@ -481,6 +482,7 @@ module tb_smoke;
     check(fc_nph_alloc == 8'(8 + rc_np_sent), $sformatf("NPH credits returned (%0d / %0d)", fc_nph_alloc, rc_np_sent));
     check(n_malformed == 1, "no unexpected malformed TLPs");
     check(err_unexp_cpl == 0, "no unexpected completions");
+    check(err_poisoned  == 0, "no poisoned TLPs");
 
     $display("==========================================================");
     $display(" SMOKE TEST %s : %0d checks, %0d errors", (errors == 0) ? "PASSED" : "FAILED", checks, errors);

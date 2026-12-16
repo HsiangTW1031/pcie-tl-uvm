@@ -23,6 +23,7 @@
 | T-01 | **已修正** | `pcie_req_if` / `pcie_tgt_if` 新增 `link_up` (由 `tb_top` 接)，stability SVA 加 `disable iff (!rst_n \|\| !link_up)`；`pcie_link_if.tx_in_pkt` 在 link down 時清除 | `pcie_adv_link_raw_test` 不需 `+verilator+noassert` 即通過 |
 | T-05 | **部分修正** | Base test 加模擬時間 watchdog (`+TIMEOUT_US`，預設 5000 us) 與 `pre_abort()`，卡死時印出 TEST FAILED。`wait_cpl` 本身仍無逾時 | 以 G-01 mutant 驗證：原本卡住的測試在 watchdog 時間到時 FAIL |
 | G-01 | 已修正 (Stage 2) | `pcie_tl_rx.sv` `S_CPL_NODATA` | Mutation：把修正拿掉後 `pcie_tl_app_ur_test` 失敗 / 卡死，確認測試有打到 |
+| G-03 (Poisoned TLP) | **已實作** (review 後新增) | RX 解碼 EP；BAR0 命中的 poisoned MWr 丟棄、poisoned CfgWr0 回 UR 不寫入、poisoned CplD 照送並以新 port `cpl_poisoned` 標示；新 port `err_poisoned`；Status[15] / Status[8] (PER=1) / DevSts[1] | 新測試 `pcie_tl_poison_test` (兩階段 PER=0/1，含 RW1C 清除)；`pcie_adv_cov_closure_test` 中的 EP=1 MWr 也改為預期 poisoned |
 | T-02/T-03/T-04 | T-02、T-04 已由 Stage 3 的進階元件處理 (`pcie_adv_*`)；T-03 未處理 | | |
 | 其餘 Med / Low | 未處理，見各節 | | |
 

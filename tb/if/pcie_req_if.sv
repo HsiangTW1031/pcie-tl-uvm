@@ -35,6 +35,7 @@ interface pcie_req_if (input logic clk, input logic rst_n);
   logic [2:0]  cpl_status;
   logic [12:0] cpl_byte_count;
   logic [6:0]  cpl_lower_addr;
+  logic        cpl_poisoned;
 
   clocking drv_cb @(posedge clk);
     default input #1step output #1;
@@ -51,7 +52,7 @@ interface pcie_req_if (input logic clk, input logic rst_n);
     input req_valid, req_ready, req_wr, req_addr, req_len, req_first_be, req_last_be, req_tag;
     input wd_valid, wd_ready, wd_data, wd_last;
     input cpl_valid, cpl_ready, cpl_data, cpl_sop, cpl_eop, cpl_last, cpl_tag,
-          cpl_status, cpl_byte_count, cpl_lower_addr;
+          cpl_status, cpl_byte_count, cpl_lower_addr, cpl_poisoned;
   endclocking
 
   modport drv_mp (clocking drv_cb, input clk, input rst_n);

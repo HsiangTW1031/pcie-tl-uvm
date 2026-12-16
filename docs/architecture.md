@@ -168,6 +168,7 @@ flowchart LR
 | 長度不符、MWr/CplD 超過 MPS、Cfg 的 Length≠1 或 TC≠0 | Malformed | 丟棄，`err_malformed` |
 | 1-DW 封包、header 被截斷、第一拍沒有 SOP | Malformed | 丟棄，`err_malformed` |
 | Cpl / CplD 找不到對應請求 | Unexpected Completion | 丟棄，`err_unexp_cpl` |
+| EP=1 的 MWr (BAR0 命中) / CfgWr0 / CplD | Poisoned TLP Received | 見 9.4，`err_poisoned` |
 
 ### 3.6 Outbound MWr (應用端寫 Host)
 
@@ -274,6 +275,7 @@ flowchart LR
 | `cpl_status` | output | 3 | clk | Completion Status |
 | `cpl_byte_count` | output | 13 | clk | Byte Count (欄位 0 已解碼為 4096) |
 | `cpl_lower_addr` | output | 7 | clk | Lower Address |
+| `cpl_poisoned` | output | 1 | clk | 這筆 Completion 帶 EP=1：資料照送，但不可信任 (與 `cpl_*` 同拍有效) |
 | `tgt_wr_valid` | output | 1 | clk | BAR0 寫入 valid |
 | `tgt_wr_ready` | input | 1 | clk | BAR0 寫入 ready |
 | `tgt_wr_addr` | output | 32 | clk | BAR0 內的 byte offset，DW 對齊 |
@@ -291,6 +293,7 @@ flowchart LR
 | `err_malformed` | output | 1 | clk | 收到 Malformed TLP，單拍脈衝 |
 | `err_ur` | output | 1 | clk | 收到 Unsupported Request (P 或 NP)，單拍脈衝 |
 | `err_unexp_cpl` | output | 1 | clk | 收到 Unexpected Completion，單拍脈衝 |
+| `err_poisoned` | output | 1 | clk | 收到 Poisoned TLP (MWr / CfgWr0 / CplD)，單拍脈衝 |
 
 ### 4.3 介面時序約定
 
@@ -325,7 +328,7 @@ Header DW 依照規格圖示排列，`bit[31:24]` 為 Byte 0。
 | 17 | Reserved (LN) | 否 | 0 |
 | 16 | TH | 否 | 0 |
 | 15 | TD | 是 (多收 1 DW digest) | 0 |
-| 14 | EP | **否** | 0 |
+| 14 | EP | 是 (只對帶 data 的 TLP；見 9.4) | 0 |
 | 13:12 | Attr[1:0] | 只複製 | 請求為 0；Cpl 複製請求 |
 | 11:10 | AT | 否 | 0 |
 | 9:0 | Length | 是，0 代表 1024 DW | 依請求 |
@@ -449,13 +452,15 @@ Endpoint 必須宣告無限 Completion credit，所以只有在 RX 緩衝確定�
 | 0x00 | 0 | Device ID / Vendor ID | 31:16 / 15:0 | | RO | `DEVICE_ID` / `VENDOR_ID` | |
 | 0x04 | 1 | Command | 1 | Memory Space Enable | RW | 0 | 控制 BAR0 解碼 |
 | | | | 2 | Bus Master Enable | RW | 0 | 為 0 時 `req_ready` = 0 |
-| | | | 6 | Parity Error Response | RW | 0 | 無作用 |
+| | | | 6 | Parity Error Response | RW | 0 | 為 1 時收到 poisoned CplD 會設 Status.Master Data Parity Error |
 | | | | 8 | SERR# Enable | RW | 0 | 無作用 |
 | | | | 10 | Interrupt Disable | RW | 0 | 無作用 |
 | | | | 其餘 | | RO | 0 | 寫入遮罩 `16'h0546` |
 | 0x04 | 1 | Status | 20 (Status[4]) | Capabilities List | RO | 1 | |
 | | | | 28 (Status[12]) | Received Target Abort | RW1C | 0 | 收到 CA Completion 時設 1 |
 | | | | 29 (Status[13]) | Received Master Abort | RW1C | 0 | 收到 UR Completion 時設 1 |
+| | | | 24 (Status[8]) | Master Data Parity Error | RW1C | 0 | 收到 poisoned CplD 且 Parity Error Response = 1 時設 1 |
+| | | | 31 (Status[15]) | Detected Parity Error | RW1C | 0 | 收到任何 poisoned TLP (MWr / CfgWr0 / CplD) 時設 1 |
 | 0x08 | 2 | Class Code / Revision ID | 31:8 / 7:0 | | RO | `CLASS_CODE` / `REVISION_ID` | |
 | 0x0C | 3 | BIST / Header Type / Latency Timer / Cache Line Size | 31:0 | | RO | 0 | Header Type 0、單一 Function |
 | 0x10 | 4 | BAR0 | 31:N | Base Address | RW | 0 | N = `BAR0_SIZE_LOG2` |
@@ -476,7 +481,7 @@ Endpoint 必須宣告無限 Completion credit，所以只有在 RX 緩衝確定�
 | | | | 14:12 | Max_Read_Request_Size | RW | `3'b010` (512B) | 無作用 |
 | | | | 其餘 | | RO | 0 | 寫入遮罩 `16'h78FF`，reset 值 `16'h2810` |
 | 0x48 | 18 | Device Status | 16 | Correctable Error Detected | RW1C | 0 | 沒有任何來源會設 1 |
-| | | | 17 | Non-Fatal Error Detected | RW1C | 0 | 沒有任何來源會設 1 |
+| | | | 17 | Non-Fatal Error Detected | RW1C | 0 | 收到 poisoned TLP 時設 1 (沒有 AER，以 Non-Fatal 回報) |
 | | | | 18 | Fatal Error Detected | RW1C | 0 | `err_malformed` 時設 1 |
 | | | | 19 | Unsupported Request Detected | RW1C | 0 | `err_ur` 時設 1 |
 | 0x4C | 19 | Link Capabilities | 3:0 / 9:4 | Max Link Speed / Max Link Width | RO | 1 / 1 | 2.5 GT/s、x1 |
@@ -607,6 +612,7 @@ stateDiagram-v2
 | Unexpected Completion | Requester ID 不符、Tag[7:5] ≠ 0、Tag 非 outstanding | `err_unexp_cpl` | 無 | 丟棄 | 不適用 |
 | 收到 UR Completion | Status = 001 | 無 | Status.Received Master Abort | 送給應用端並釋放 Tag | 不適用 |
 | 收到 CA Completion | Status = 100 | 無 | Status.Received Target Abort | 送給應用端並釋放 Tag | 不適用 |
+| Poisoned TLP Received | EP=1 的 MWr (BAR0 命中)、CfgWr0 (Function 0)、預期中的 CplD | `err_poisoned` | Status.Detected Parity Error、Device Status.Non-Fatal Error Detected；CplD 且 PER=1 時另設 Status.Master Data Parity Error | 見 9.4 | 正常歸還 |
 
 ### 9.3 Link down 行為
 
@@ -617,6 +623,25 @@ Review 後補上的 link down 處理 (Stage 3)：
 - **MWr header / payload 對齊 (R-01)**：Requester 維護 `wr_bal` = 已接受的 MWr header 數 − 已接受的 `wd_last` 數，這個值不隨 link down 清除。Link 掉下時 FIFO 被清空，此刻的 `wr_bal` 就是應用端「還欠」的部分：`wr_bal > 0` 表示有 header 已被清掉、payload 還會送來，接下來就丟棄這麼多筆 payload；`wr_bal < 0` 則丟棄這麼多筆之後送來的 MWr header。丟棄期間 `wd_ready` (或 MWr 的 `req_ready`) 維持 1，link down 中也一樣，應用端不會卡住。
 - **殘留的 target 讀回 (R-02 / G-14)**：Completer 以 `rd_out` 計算已發出但尚未回來的 `tgt_rd`，不隨 link down 清除；link 掉下時全部標為 stale (`rd_stale`)，之後回來的資料一律丟棄，不會混進新的 CplD。`tgt_rd_valid` 也以 `link_up` gate。
 - **Outstanding 讀取 (R-04)**：Tag 表在 link down 時清除，**不會**再有 Completion。應用端必須自行觀察 `link_up` (它就是 IP 的輸入) 並把 link down 當成所有 outstanding 讀取中止；IP 不另外產生中止指示。
+
+
+### 9.4 Poisoned TLP (EP=1) 處理 (G-03)
+
+EP bit 只對帶 data 的 TLP 解碼 (`h_ep = hdr[0][14] && Fmt[1]`)。錯誤只回報優先序最高的一個：Malformed > UR / Unexpected Completion > Poisoned。
+
+| TLP | 處理 | 回報 |
+|---|---|---|
+| MWr，BAR0 命中 | 整包丟棄，不寫 target | `err_poisoned` |
+| MWr，BAR0 未命中 | 依 UR 處理 (UR 優先) | `err_ur` |
+| CfgWr0，Function 0 | 不寫暫存器、不擷取 Bus/Device Number，回 Cpl UR | `err_poisoned` (不另報 UR) |
+| CfgWr0，Function ≠ 0 | 依 UR 處理 | `err_ur` |
+| CplD，對應 outstanding 讀取 | 資料照常送給應用端，`cpl_poisoned = 1`，Tag 照常釋放 | `err_poisoned`；PER=1 時設 Master Data Parity Error |
+| CplD，unexpected | 丟棄 (Unexpected 優先) | `err_unexp_cpl` |
+| MsgD | 與其他 Message 一樣丟棄 | 無 |
+
+`err_poisoned` 時設 Status.Detected Parity Error 與 Device Status.Non-Fatal Error Detected。IP 沒有 AER，也不送 ERR_* Message (G-05)。IP 本身不會送出 EP=1 的 TLP (target 介面沒有錯誤回報)。
+
+註：poisoned CfgWr0「回 UR Completion、以 Poisoned TLP Received 記錄」的作法，請對照所用的 Base Spec 版本確認 (不同版本對 Configuration Write 的 poisoned 處理描述略有不同)。
 
 ---
 
@@ -634,14 +659,14 @@ Review 後補上的 link down 處理 (Stage 3)：
 |---|---|---|---|---|
 | G-01 | **[已修正]** 預期中的 Cpl (無資料) 帶 TD=1 時，digest DW 沒有被消耗 | 不支援 ECRC 檢查的接收端必須忽略 digest，TLP 仍須正常處理 | `S_DECIDE` 直接進 `S_CPL_NODATA`，該狀態不 pop FIFO。digest 殘留在 RX FIFO，下一個 TLP 到達時被當成「沒有 SOP 的資料」報 Malformed，並多 pop 一筆長度 FIFO，之後所有 TLP 的長度都對不上，RX 永久失去同步。只要 Host 對 UR / CA 的 Completion 加上 ECRC 就會觸發 | `rtl/pcie_tl_rx.sv:285`, `:497`, `:561-563` |
 | G-02 | 沒有 Completion Timeout | Requester 必須實作 Completion Timeout (除非經 Device Control 2 關閉) | Completion 遺失時 Tag 與預留量永遠不會釋放。累積後 `req_ready` 對讀取永久為 0，只有 `link_up` 掉下才能恢復 | `rtl/pcie_tl_requester.sv:156-174`, `rtl/pcie_tl_rx.sv:577` |
-| G-03 | 忽略 Poisoned TLP (EP=1) | 收到 poisoned MWr 不得用其資料改變控制狀態，且須記錄錯誤 (Status.Detected Parity Error 等)；poisoned CplD 須通知 requester | `hdr[0][14]` 完全沒有解碼。EP=1 的 MWr 照常寫入 target，EP=1 的 CplD 當成正常資料交給應用端，沒有任何指示訊號 | `rtl/pcie_tl_rx.sv:196-200`, `:458-469`, `:484-498` |
+| G-03 | **[已修正]** 忽略 Poisoned TLP (EP=1) | 收到 poisoned MWr 不得用其資料改變控制狀態，且須記錄錯誤 (Status.Detected Parity Error 等)；poisoned CplD 須通知 requester | `hdr[0][14]` 完全沒有解碼。EP=1 的 MWr 照常寫入 target，EP=1 的 CplD 當成正常資料交給應用端，沒有任何指示訊號 | `rtl/pcie_tl_rx.sv:196-200`, `:458-469`, `:484-498` |
 
 ### 10.2 Med
 
 | ID | 差異 | 規格要求 | RTL 現況 | 位置 |
 |---|---|---|---|---|
 | G-04 | DL_Down 不重置 Configuration Space | DL_Down 對下游元件等同 hot reset，非 sticky 暫存器須回預設值，Bus/Device Number 須清除 | `pcie_tl_cfg_space` 沒有 `link_up` 輸入，Command、BAR0、Device Control、Bus/Dev 都保留 | `rtl/pcie_tl_cfg_space.sv:93-103`, `rtl/pcie_tl_top.sv:168-198` |
-| G-05 | 不送錯誤 Message，錯誤狀態位元不完整 | UR / Malformed 在致能時須送 ERR_NONFATAL / ERR_FATAL；UR 屬 Non-Fatal，須同時設 Non-Fatal Error Detected | TX 沒有 Message 路徑；Device Control 的 4 個 enable 與 Command.SERR# 沒有作用；UR 只設 bit 3，Device Status bit 0、1 永遠不會被設；Unexpected Completion 完全不記錄 | `rtl/pcie_tl_cfg_space.sv:120-123`, `rtl/pcie_tl_tx.sv:64` |
+| G-05 | 不送錯誤 Message，錯誤狀態位元不完整 | UR / Malformed 在致能時須送 ERR_NONFATAL / ERR_FATAL；UR 屬 Non-Fatal，須同時設 Non-Fatal Error Detected | TX 沒有 Message 路徑；Device Control 的 4 個 enable 與 Command.SERR# 沒有作用；UR 只設 bit 3，Device Status bit 0 永遠不會被設、bit 1 只有 poisoned TLP 會設；Unexpected Completion 完全不記錄 | `rtl/pcie_tl_cfg_space.sv:120-123`, `rtl/pcie_tl_tx.sv:64` |
 | G-06 | 未遵守 Max_Read_Request_Size | Requester 送出的 MRd 長度不得超過 MRRS | `mrrs` 從 cfg space 拉出後沒有接到任何模組，`req_len` 最大 1024 DW 都會送出 | `rtl/pcie_tl_top.sv:134`, `:196`; `rtl/pcie_tl_requester.sv:111-112` |
 | G-07 | 應用端 MWr 超過緩衝時 TX 永久卡死 | 送出的 MWr 不得超過 MPS (屬發送端責任) | RTL 不檢查 `req_len` 與 MPS。若 `req_len` > `P_DATA_DEPTH` (預設 128 DW)，data FIFO 在 `wd_last` 到達前就滿了，`p_valid` 永遠不成立，而 `p_pending` 擋住所有 Completion 與 MRd。`wd_*` 的 DW 數與 `req_len` 不一致也不會被發現 | `rtl/pcie_tl_requester.sv:125-129`, `:137`, `:148`; `rtl/pcie_tl_tx.sv:134-135` |
 | G-08 | RX 單一路徑的 head-of-line blocking | 規格要求 Posted 必須能越過被擋住的 Non-Posted，以避免死結 | Parser 一次只處理一個 TLP。`S_NP_PUSH` 等 completer、`S_MWR` 等 `tgt_wr_ready`、`S_CPL_DATA` 等 `cpl_ready`，任何一個卡住都會擋住後面所有型別。加上 TX 端 `p_pending` 的規則，若應用端在等待讀取資料才提供已排入 header 的 MWr payload，可形成 RX 與 TX 互等的死結 | `rtl/pcie_tl_rx.sv:264-288`, `:543-547`; `rtl/pcie_tl_completer.sv:94`; `rtl/pcie_tl_tx.sv:134-135` |
@@ -664,7 +689,7 @@ Review 後補上的 link down 處理 (Stage 3)：
 | G-20 | `req_len` 未防呆 | `req_len = 0` 會送出 Length 欄位為 0 (代表 1024 DW) 但沒有 payload 的 MWr；大於 1024 的值被截斷 | `rtl/pcie_tl_requester.sv:88-94`, `rtl/pcie_tl_pkg.sv:95-97` |
 | G-21 | CfgWr0 的 Completion 使用舊的 Completer ID | Bus/Dev 的擷取與 `desc_q.cpl_id` 的鎖存在同一拍，第一次 CfgWr0 的 Completion 帶的是擷取前的值 (reset 後為 0)。規格對這一包的 ID 沒有明確規定，但多數實作使用新值 | `rtl/pcie_tl_completer.sv:100-106`, `:150` |
 | G-22 | 沒有 Completer Abort / CRS 路徑 | Target port 沒有錯誤輸入，completer 永遠回 SC 或 UR | `rtl/pcie_tl_completer.sv:204-219` |
-| G-23 | Status 暫存器的 RW1C 位元不完整 | 只實作 bit 13、12。bit 15 (Detected Parity Error)、14 (Signaled System Error)、11 (Signaled Target Abort)、8 (Master Data Parity Error) 不存在 | `rtl/pcie_tl_cfg_space.sv:66` |
+| G-23 | **[部分修正]** Status 暫存器的 RW1C 位元不完整 | 原本只實作 bit 13、12；G-03 修正後已加上 bit 15 (Detected Parity Error) 與 8 (Master Data Parity Error)。bit 14 (Signaled System Error)、11 (Signaled Target Abort) 仍不存在 | `rtl/pcie_tl_cfg_space.sv:66` |
 | G-24 | Unexpected Completion 也會設 Received Master/Target Abort | `set_rcv_ur` / `set_rcv_ca` 在判斷是否為預期 Completion 之前就設定 | `rtl/pcie_tl_rx.sv:491-494` |
 | G-25 | Data credit 截斷為 8 bit | `dcred = dcred9[7:0]`。Length 1021..1024 需要 256 credit，會被截成 0。預設 MPS 下這種 MWr 本來就是 Malformed，但把 `MPS_SUPPORTED` 設為 5 (4096B) 時會漏還 credit | `rtl/pcie_tl_rx.sv:410-411`, `rtl/pcie_tl_pkg.sv:64` |
 | G-26 | Header credit 的緩衝估算沒有計入 digest | `CPL_BUDGET` 以每個 header 4 DW 計算，TD=1 時每個 TLP 實際多 1 DW | `rtl/pcie_tl_top.sv:120-122` |

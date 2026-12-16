@@ -14,7 +14,7 @@ PCIe **Transaction Layer** IP（Endpoint、單一 Function、VC0、32-bit datapa
 | Flow Control | 依對端 credit 限制發送（mod 2^N 比較）、RX 宣告 credit 並在消化後歸還、Completion buffer 預留（EP 對 Completion 宣告 infinite credit） |
 | Ordering | 較早的 Posted 不被 NP / Cpl 超車；Cpl 只等比它早的 Posted（不會被後續 MWr 餓死）且優先於 NP，任一方受 FC 阻塞時另一方可通行 |
 | Link down | 清空所有佇列；被清掉的 MWr header / payload 自動配對丟棄；在途的 target 讀回資料丟棄，不污染新的 Completion |
-| 錯誤處理 | Store-and-forward RX，長度與 header 不符即判 Malformed 並整包丟棄，不產生副作用；UR、Unexpected Completion；Status / Device Status 錯誤位元 |
+| 錯誤處理 | Store-and-forward RX，長度與 header 不符即判 Malformed 並整包丟棄，不產生副作用；UR、Unexpected Completion；Poisoned TLP（EP=1 的 MWr 丟棄、CfgWr0 回 UR、CplD 以 `cpl_poisoned` 標示）；Status / Device Status 錯誤位元 |
 | Config Space | Type 0 header、BAR0（預設 4KB）、PCI Express Capability（MPS / MRRS） |
 
 ## 目錄
@@ -60,6 +60,7 @@ make cov                               # URG coverage 報告
 | `pcie_tl_ur_test` | 各類 Unsupported Request、Memory Space Disable |
 | `pcie_tl_err_test` | Malformed TLP（超過 MPS、payload 長度不符、MRd 帶 data、保留 Type）、Unexpected Completion，之後確認仍正常運作 |
 | `pcie_tl_app_ur_test` | Host 回 UR completion 給 App 的讀取 |
+| `pcie_tl_poison_test` | Poisoned TLP：EP=1 的 MWr / CfgWr0 / CplD，Parity Error Response 關閉與開啟兩階段，檢查並清除 Status / Device Status 錯誤位元 |
 | `pcie_adv_tag_test` | 32 個 Tag 用盡、Completion buffer 預留量上限、Bus Master Enable |
 | `pcie_adv_fc_wrap_test` | 每一個 credit 計數器都至少回繞一次 |
 | `pcie_adv_b2b_test` | 零間隔連續 TLP，每種 TLP 都帶 TD=1 |

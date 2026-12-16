@@ -94,6 +94,7 @@ module tb_top;
     .cpl_status        (req_if.cpl_status),
     .cpl_byte_count    (req_if.cpl_byte_count),
     .cpl_lower_addr    (req_if.cpl_lower_addr),
+    .cpl_poisoned      (req_if.cpl_poisoned),
     .tgt_wr_valid      (tgt_if.wr_valid),
     .tgt_wr_ready      (tgt_if.wr_ready),
     .tgt_wr_addr       (tgt_if.wr_addr),
@@ -110,7 +111,8 @@ module tb_top;
     .cfg_mps           (tgt_if.cfg_mps),
     .err_malformed     (tgt_if.err_malformed),
     .err_ur            (tgt_if.err_ur),
-    .err_unexp_cpl     (tgt_if.err_unexp_cpl)
+    .err_unexp_cpl     (tgt_if.err_unexp_cpl),
+    .err_poisoned      (tgt_if.err_poisoned)
   );
 
   initial begin

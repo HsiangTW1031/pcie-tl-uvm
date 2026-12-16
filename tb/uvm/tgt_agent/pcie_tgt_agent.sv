@@ -59,7 +59,7 @@ class pcie_tgt_monitor extends uvm_monitor;
   uvm_analysis_port #(pcie_tgt_item) tgt_ap;
   uvm_analysis_port #(pcie_evt_item) evt_ap;
 
-  int unsigned n_wr, n_rd, n_malformed, n_ur, n_unexp;
+  int unsigned n_wr, n_rd, n_malformed, n_ur, n_unexp, n_poisoned;
 
   function new(string name, uvm_component parent);
     super.new(name, parent);
@@ -94,6 +94,7 @@ class pcie_tgt_monitor extends uvm_monitor;
       if (vif.mon_cb.err_malformed === 1'b1) begin n_malformed++; publish(EV_MALFORMED); end
       if (vif.mon_cb.err_ur        === 1'b1) begin n_ur++;        publish(EV_UR);        end
       if (vif.mon_cb.err_unexp_cpl === 1'b1) begin n_unexp++;     publish(EV_UNEXP_CPL); end
+      if (vif.mon_cb.err_poisoned  === 1'b1) begin n_poisoned++;  publish(EV_POISONED);  end
     end
   endtask
 
@@ -105,8 +106,8 @@ class pcie_tgt_monitor extends uvm_monitor;
   endfunction
 
   function void report_phase(uvm_phase phase);
-    `uvm_info("TGT_MON", $sformatf("target writes: %0d reads: %0d | malformed: %0d UR: %0d unexpected-cpl: %0d",
-                                   n_wr, n_rd, n_malformed, n_ur, n_unexp), UVM_LOW)
+    `uvm_info("TGT_MON", $sformatf("target writes: %0d reads: %0d | malformed: %0d UR: %0d unexpected-cpl: %0d poisoned: %0d",
+                                   n_wr, n_rd, n_malformed, n_ur, n_unexp, n_poisoned), UVM_LOW)
   endfunction
 
 endclass : pcie_tgt_monitor

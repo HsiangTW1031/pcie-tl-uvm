@@ -77,8 +77,9 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
   protected bit           ord_p_done[int unsigned];
   protected int unsigned  ord_wm;
   // events
-  int unsigned exp_malformed, exp_ur, exp_unexp;
-  int unsigned obs_malformed, obs_ur, obs_unexp;
+  int unsigned exp_malformed, exp_ur, exp_unexp, exp_poisoned;
+  int unsigned obs_malformed, obs_ur, obs_unexp, obs_poisoned;
+  int unsigned exp_poison_cpl;   // poisoned completions accepted for our own reads
   // statistics
   int unsigned n_checks, n_tgt_wr, n_rc_cpl, n_app_p, n_app_np, n_app_cpl;
 
@@ -125,6 +126,9 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
       TLP_CFGRD0,
       TLP_CFGWR0: begin
         if (t.len != 1 || t.tc != 0) exp_malformed++;
+        // Poisoned CfgWr0 to our function: discarded, UR completion, logged as
+        // Poisoned TLP Received. Function-number UR takes precedence.
+        else if (t.kind == TLP_CFGWR0 && t.ep && t.func == 3'd0) predict_np(t, 1, 1);
         else predict_np(t, t.func != 3'd0);
       end
       TLP_MRDLK, TLP_IORD, TLP_IOWR, TLP_CFGRD1, TLP_CFGWR1:
@@ -142,6 +146,10 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
     end
     if (!cfgm.bar_hit(t.addr)) begin
       exp_ur++;
+      return;
+    end
+    if (t.ep) begin                       // poisoned write: data discarded (UR has precedence)
+      exp_poisoned++;
       return;
     end
     for (int i = 0; i < t.len; i++) begin
@@ -165,13 +173,14 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
     end
   endfunction
 
-  protected function void predict_np(pcie_tlp_item t, bit ur);
+  protected function void predict_np(pcie_tlp_item t, bit ur, bit poison = 0);
     pcie_np_exp e = pcie_np_exp::type_id::create("np_exp");
     if (rc_np.exists(t.tag))
       `uvm_error("SB_RX", $sformatf("RC reused tag %02h while still outstanding", t.tag))
     e.req = t;
     e.ur  = ur;
-    if (ur) exp_ur++;
+    if (poison)  exp_poisoned++;
+    else if (ur) exp_ur++;
     if (t.kind == TLP_MRD && !ur) begin
       e.cur_off   = cfgm.bar_off(t.addr);
       e.remaining = pcie_tl_util::calc_byte_count(t.len, t.first_be, t.last_be);
@@ -194,6 +203,11 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
     c.status     = t.status;
     c.byte_count = t.byte_count;
     c.lower_addr = t.lower_addr;
+    c.poisoned   = (t.kind == TLP_CPLD) && t.ep;
+    if (c.poisoned) begin
+      exp_poisoned++;
+      exp_poison_cpl++;
+    end
     c.last       = (t.kind == TLP_CPL) || (t.status != PCIE_CPL_SC) ||
                    (t.byte_count + t.lower_addr[1:0] <= t.len * 4);
     if (t.kind == TLP_CPLD && t.status == PCIE_CPL_SC) begin
@@ -374,6 +388,7 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
     chk(c.byte_count == e.byte_count, id, $sformatf("byte count %0d expected %0d", c.byte_count, e.byte_count));
     chk(c.lower_addr == e.lower_addr, id, "lower address");
     chk(c.last == e.last,             id, $sformatf("last flag %0d expected %0d", c.last, e.last));
+    chk(c.poisoned == e.poisoned,     id, $sformatf("poisoned flag %0d expected %0d", c.poisoned, e.poisoned));
     chk(c.data.size() == e.data.size(), id, $sformatf("data size %0d expected %0d", c.data.size(), e.data.size()));
     foreach (e.data[i])
       if (i < c.data.size())
@@ -410,6 +425,7 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
       EV_MALFORMED: obs_malformed++;
       EV_UR:        obs_ur++;
       EV_UNEXP_CPL: obs_unexp++;
+      EV_POISONED:  obs_poisoned++;
       default: ;
     endcase
   endfunction
@@ -439,6 +455,7 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
     chk(obs_malformed == exp_malformed, "SB_EVT", $sformatf("malformed events %0d expected %0d", obs_malformed, exp_malformed));
     chk(obs_ur == exp_ur,               "SB_EVT", $sformatf("UR events %0d expected %0d", obs_ur, exp_ur));
     chk(obs_unexp == exp_unexp,         "SB_EVT", $sformatf("unexpected-completion events %0d expected %0d", obs_unexp, exp_unexp));
+    chk(obs_poisoned == exp_poisoned,   "SB_EVT", $sformatf("poisoned-TLP events %0d expected %0d", obs_poisoned, exp_poisoned));
   endfunction
 
   function void report_phase(uvm_phase phase);
@@ -448,10 +465,10 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
                                "\n DUT completions         : %0d",
                                "\n DUT MWr / MRd           : %0d / %0d",
                                "\n application completions : %0d",
-                               "\n malformed / UR / unexp  : %0d / %0d / %0d",
+                               "\n malformed / UR / unexp / poisoned : %0d / %0d / %0d / %0d",
                                "\n--------------------------------------------"},
                               n_checks, n_tgt_wr, n_rc_cpl, n_app_p, n_app_np, n_app_cpl,
-                              obs_malformed, obs_ur, obs_unexp), UVM_LOW)
+                              obs_malformed, obs_ur, obs_unexp, obs_poisoned), UVM_LOW)
   endfunction
 
 endclass : pcie_tl_scoreboard

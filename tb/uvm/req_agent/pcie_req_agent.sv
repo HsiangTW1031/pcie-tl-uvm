@@ -159,6 +159,7 @@ class pcie_req_monitor extends uvm_monitor;
           c.status     = vif.mon_cb.cpl_status;
           c.byte_count = vif.mon_cb.cpl_byte_count;
           c.lower_addr = vif.mon_cb.cpl_lower_addr;
+          c.poisoned   = vif.mon_cb.cpl_poisoned;
         end
         if (vif.mon_cb.cpl_status == PCIE_CPL_SC) cpl_buf.push_back(vif.mon_cb.cpl_data);
         if (vif.mon_cb.cpl_eop) begin

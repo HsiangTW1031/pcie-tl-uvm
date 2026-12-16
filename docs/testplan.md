@@ -94,7 +94,7 @@ flowchart LR
 | E-4 | Scoreboard 預期 CfgWr0 的 Completion 使用舊的 Completer ID | 把 RTL 的行為 (G-21) 寫進了參考模型 |
 | E-5 | `pcie_rc_mem_rand_seq` 對 Length > 1 的請求隨機產生 BE，包含不連續的組合 | Length ≥ 3 (或 2 DW 非 QW 對齊) 的不連續 BE 在規格上不合法，屬於無效激勵 |
 | E-6 | `pcie_tlp_item` 的 `td`、`ep`、`force_4dw`、`bcm` 欄位沒有任何 sequence 使用 | TD / EP / 4DW 的情境完全沒有被測到 |
-| E-7 | Scoreboard 忽略 `ep`，也沒有 Completion Timeout 的模型 | G-02、G-03 修正後需要補預測邏輯 |
+| E-7 | Scoreboard 忽略 `ep`，也沒有 Completion Timeout 的模型 | G-02、G-03 修正後需要補預測邏輯 (G-03 部分已補：MWr 丟棄、CfgWr0 UR、CplD `poisoned` 旗標、`EV_POISONED` 事件計數) |
 | E-8 | 沒有任何 sequence 操作 `link_up` 或在流量中 reset | Link down 與 reset 行為未驗證 |
 | E-9 | Ordering 只檢查「MRd 不越過較早的 MWr」 | Completion 與 Posted、Completion 與 NP 之間的規則沒有檢查 |
 | E-10 | Host responder 不會產生 CA、CRS、保留 Status，也不會回資料量錯誤的 Completion | `cg_app_cpl` 的 `ca` bin 無法被打到 |
@@ -148,7 +148,7 @@ flowchart LR
 | TL-MEM-011 | BAR 邊界：第一個與最後一個 DW、剛好結束在 BAR 尾端 | P1 | SB | `cg_rx.cp_bar_pos` (新增) | 部分：隨機 |
 | TL-MEM-012 | Target 介面 back-pressure 與讀取延遲 | P1 | SB + SVA | `cg_tgt.cp_lat` (新增) | 已由 `pcie_tl_fc_stress_test` 覆蓋 |
 | TL-MEM-013 | 讀取期間同位址被寫入 (讀寫順序) | P2 | SB | — | 部分：scoreboard 接受新舊兩種值，檢查偏鬆 |
-| TL-MEM-014 | Poisoned MWr (EP = 1) 不得寫入 | P1 | DIR + SB | `cg_rx.cp_ep` (新增) | 未覆蓋；RTL 不支援 (G-03) |
+| TL-MEM-014 | Poisoned MWr (EP = 1) 不得寫入 | P1 | DIR + SB | `cg_rx.cp_ep` (新增) | 已覆蓋：`pcie_tl_poison_test` |
 | TL-MEM-015 | 帶 TD = 1 的請求，digest 被忽略且功能正常 | P1 | DIR + SB | `cg_rx.x_kind_td` (新增) | 未覆蓋 (E-6) |
 
 ### 2.3 Requester 與收到的 Completion (TL-REQ、TL-CPL)
@@ -174,7 +174,7 @@ flowchart LR
 | TL-CPL-007 | Unexpected Completion：Tag 非 outstanding | P1 | SB | `cg_err.cp_unexp_kind` (新增) | 已由 `pcie_tl_err_test` 覆蓋 |
 | TL-CPL-008 | Unexpected Completion：Requester ID 不符、Tag[7:5] ≠ 0、Tag 釋放後的重複 Completion | P1 | DIR + SB | `cg_err.cp_unexp_kind` (新增) | 未覆蓋 |
 | TL-CPL-009 | Byte Count 欄位 0 解碼為 4096 | P2 | DIR + SB | `cg_cpl.cp_bc` (新增) | 未覆蓋 |
-| TL-CPL-010 | Poisoned CplD (EP = 1) | P1 | DIR | `cg_rx.cp_ep` (新增) | 未覆蓋；RTL 不支援 (G-03) |
+| TL-CPL-010 | Poisoned CplD (EP = 1) | P1 | DIR | `cg_rx.cp_ep` (新增) | 已覆蓋：`pcie_tl_poison_test` |
 | TL-CPL-011 | Completion 資料量與請求不符 | P2 | DIR | `cg_err.cp_cpl_len_err` (新增) | 未覆蓋；RTL 不檢查 (G-10) |
 | TL-CPL-012 | 帶 TD = 1 的 Cpl 與 CplD | P1 | DIR + SB | `cg_rx.x_kind_td` (新增) | 未覆蓋；Cpl 的情況有 bug (G-01) |
 | TL-CPL-013 | 應用端 `cpl_ready` back-pressure | P1 | SB + SVA | — | 已由 `pcie_tl_fc_stress_test` 覆蓋 |
@@ -305,8 +305,8 @@ flowchart LR
 |---|---|---|---|---|
 | CC-29 | MWr、MRd、CfgWr0、CplD 帶 TD = 1 | 不檢查 ECRC 的接收端忽略 digest，照常處理 | 正確：長度檢查計入 digest，資料階段結束後進 `S_DROP` 丟棄 | 未覆蓋 |
 | CC-30 | 對 outstanding 讀取回的 Cpl (無資料，例如 UR) 帶 TD = 1 | 同上 | **有差異 (G-01，High)**：digest 殘留在 FIFO，RX 之後永久失去同步 | 未覆蓋 |
-| CC-31 | Poisoned MWr (EP = 1) | 不得使用資料，記錄錯誤 | 有差異 (G-03，High)：照常寫入 | 未覆蓋 |
-| CC-32 | Poisoned CplD (EP = 1) | 通知 requester 資料無效 | 有差異 (G-03，High)：當成正常資料 | 未覆蓋 |
+| CC-31 | Poisoned MWr (EP = 1) | 不得使用資料，記錄錯誤 | 已修正：丟棄並設 Detected Parity Error / Non-Fatal Error Detected | 已覆蓋 (`pcie_tl_poison_test`) |
+| CC-32 | Poisoned CplD (EP = 1) | 通知 requester 資料無效 | 已修正：`cpl_poisoned` 標示，PER=1 時設 Master Data Parity Error | 已覆蓋 (`pcie_tl_poison_test`) |
 | CC-33 | 請求帶非 0 的 TC 與 Attr | Completion 必須複製 | 正確 (`pcie_tl_completer.sv:153-154`) | 未覆蓋：`mk()` 固定為 0 |
 | CC-34 | Cfg 請求帶 TC ≠ 0 | 可選擇報 Malformed | 正確：報 Malformed | 未覆蓋 |
 
@@ -351,7 +351,7 @@ flowchart LR
 | 順序 | 測試名稱 (建議) | 涵蓋的 corner case | 目的 |
 |---|---|---|---|
 | 1 | `pcie_tl_td_test` | CC-29、CC-30 | 重現 G-01，確認修正 |
-| 2 | `pcie_tl_poison_test` | CC-31、CC-32 | 重現 G-03 |
+| 2 | `pcie_tl_poison_test` | CC-31、CC-32 | 已實作，驗證 G-03 修正 |
 | 3 | `pcie_tl_link_down_test` | CC-48 至 CC-52 | Link down 的各個時間點 |
 | 4 | `pcie_tl_tag_full_test` | CC-24、CC-25、CC-21 | Tag 與預留量的極限 |
 | 5 | `pcie_tl_cfg_rw1c_test` | CC-35 至 CC-37、CC-40、CC-41 | 暫存器屬性 |

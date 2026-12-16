@@ -12,6 +12,7 @@ class pcie_rc_base_seq extends uvm_sequence #(pcie_tlp_item);
 
   pcie_tl_env_cfg ecfg;
   int unsigned    td_pct = 0;     // % of memory requests carrying a TLP digest (TD=1)
+  int unsigned    ep_pct = 0;     // % of MWr (RC) / CplD (host responder) sent poisoned (EP=1)
 
   function new(string name = "pcie_rc_base_seq");
     super.new(name);
@@ -59,7 +60,7 @@ class pcie_rc_base_seq extends uvm_sequence #(pcie_tlp_item);
   endtask
 
   task cfg_wr(bit [9:0] regn, bit [31:0] data, output bit [2:0] status,
-              input bit [3:0] be = 4'hF, input bit [2:0] func = 3'd0);
+              input bit [3:0] be = 4'hF, input bit [2:0] func = 3'd0, input bit ep = 0);
     pcie_tlp_item t = mk(TLP_CFGWR0, "cfg_wr");
     pcie_tlp_item c;
     t.cfg_reg  = regn;
@@ -67,16 +68,17 @@ class pcie_rc_base_seq extends uvm_sequence #(pcie_tlp_item);
     t.last_be  = 4'h0;
     t.len      = 1;
     t.func     = func;
+    t.ep       = ep;
     t.payload  = new[1];
     t.payload[0] = data;
     send(t);
     p_sequencer.wait_cpl(t.tag, c);
     status = c.status;
-    `uvm_info("RC_SEQ", $sformatf("CfgWr  0x%03h <- %08h be=%b (sts %0d)", {regn, 2'b00}, data, be, status), UVM_MEDIUM)
+    `uvm_info("RC_SEQ", $sformatf("CfgWr  0x%03h <- %08h be=%b ep=%0d (sts %0d)", {regn, 2'b00}, data, be, ep, status), UVM_MEDIUM)
   endtask
 
   task mem_wr(bit [63:0] addr, bit [31:0] data[], bit [3:0] fbe = 4'hF, bit [3:0] lbe = 4'hF,
-              bit bubbles = 0);
+              bit bubbles = 0, int ep = -1);           // ep: -1 = random by ep_pct
     pcie_tlp_item t = mk(TLP_MWR, "mem_wr");
     t.addr     = addr;
     t.len      = data.size();
@@ -85,6 +87,7 @@ class pcie_rc_base_seq extends uvm_sequence #(pcie_tlp_item);
     t.payload  = data;
     t.bubbles  = bubbles;
     t.td       = ($urandom_range(1, 100) <= td_pct);
+    t.ep       = (ep < 0) ? ($urandom_range(1, 100) <= ep_pct) : (ep != 0);
     send(t);
   endtask
 
@@ -451,6 +454,7 @@ class pcie_rc_responder_seq extends pcie_rc_base_seq;
       c.bcm        = 0;
       c.byte_count = x.remain_bc;
       c.td         = ($urandom_range(1, 100) <= 10);
+      c.ep         = !ur && ($urandom_range(1, 100) <= ep_pct);   // poisoned CplD
       c.lower_addr = {x.addr[6:2], x.first ? 2'(pcie_tl_util::first_be_offset(x.req.first_be)) : 2'b00};
 
       if (ur) begin
@@ -486,3 +490,80 @@ class pcie_rc_responder_seq extends pcie_rc_base_seq;
   endtask
 
 endclass : pcie_rc_responder_seq
+
+// -----------------------------------------------------------------------------
+// Poisoned TLP (G-03), directed part
+//   * CfgWr0 with EP=1 to a writable register: UR completion, register unchanged
+//   * MWr with EP=1 to BAR0: discarded, a following read returns the old data
+//   * a poisoned MWr outside BAR0 is reported as UR (UR has precedence)
+// The scoreboard predicts the events and data; this sequence also checks the
+// returned completion status and read-back values directly.
+// -----------------------------------------------------------------------------
+class pcie_rc_poison_dir_seq extends pcie_rc_base_seq;
+  `uvm_object_utils(pcie_rc_poison_dir_seq)
+  bit per;          // Command.Parity Error Response to program first
+  function new(string name = "pcie_rc_poison_dir_seq"); super.new(name); endfunction
+
+  task body();
+    bit [31:0] v, d[], pat_a[], pat_b[];
+    bit [31:0] rd[$];
+    bit [2:0]  sts;
+    bit [63:0] a = {32'h0, ecfg.bar0_addr + 32'h100};
+
+    cfg_wr(10'd1, per ? 32'h0000_0046 : 32'h0000_0006, sts);   // MSE | BME [| PER]
+
+    // ---- Interrupt Line (reg 15, byte 0 is RW) ----
+    cfg_wr(10'd15, 32'h0000_00A5, sts, 4'h1);
+    if (sts != PCIE_CPL_SC) `uvm_error("POISON", $sformatf("normal CfgWr0 status %0d", sts))
+    cfg_wr(10'd15, 32'h0000_005A, sts, 4'h1, 3'd0, 1);
+    if (sts != PCIE_CPL_UR) `uvm_error("POISON", $sformatf("poisoned CfgWr0: status %0d, expected UR", sts))
+    cfg_rd(10'd15, v, sts);
+    if (v[7:0] != 8'hA5) `uvm_error("POISON", $sformatf("poisoned CfgWr0 modified Interrupt Line: %02h", v[7:0]))
+    // poisoned CfgWr0 to another function: UR (function UR takes precedence)
+    cfg_wr(10'd15, 32'h0000_0011, sts, 4'h1, 3'd1, 1);
+    if (sts != PCIE_CPL_UR) `uvm_error("POISON", $sformatf("poisoned CfgWr0 to function 1: status %0d", sts))
+
+    // ---- BAR0 write ----
+    pat_a = new[4]; foreach (pat_a[i]) pat_a[i] = 32'hA000_0000 | i;
+    pat_b = new[4]; foreach (pat_b[i]) pat_b[i] = 32'hB000_0000 | i;
+    mem_wr(a, pat_a, 4'hF, 4'hF, 0, 0);
+    mem_wr(a, pat_b, 4'hF, 4'hF, 0, 1);              // poisoned: must be discarded
+    mem_rd(a, 4, rd, sts);
+    foreach (rd[i])
+      if (rd[i] != pat_a[i])
+        `uvm_error("POISON", $sformatf("poisoned MWr reached the target: DW%0d = %08h expected %08h", i, rd[i], pat_a[i]))
+    // poisoned MWr outside BAR0 -> UR event, not poisoned
+    d = new[2]; d[0] = 32'hDEAD_0000; d[1] = 32'hDEAD_0001;
+    mem_wr(64'h0000_0000_1000_0000, d, 4'hF, 4'hF, 0, 1);
+  endtask
+endclass : pcie_rc_poison_dir_seq
+
+// -----------------------------------------------------------------------------
+// Check / clear the error status bits set by poisoned TLPs
+//   Status[15] Detected Parity Error, Status[8] Master Data Parity Error,
+//   Device Status[1] Non-Fatal Error Detected (RW1C)
+// -----------------------------------------------------------------------------
+class pcie_rc_poison_status_seq extends pcie_rc_base_seq;
+  `uvm_object_utils(pcie_rc_poison_status_seq)
+  bit exp_dpe, exp_mdpe, exp_nfed;
+  function new(string name = "pcie_rc_poison_status_seq"); super.new(name); endfunction
+
+  task body();
+    bit [31:0] v1, v18;
+    bit [2:0]  sts;
+    cfg_rd(10'd1,  v1,  sts);
+    cfg_rd(10'd18, v18, sts);
+    `uvm_info("POISON", $sformatf("Status=%04h DevSts=%04h (expect DPE=%0d MDPE=%0d NFED=%0d)",
+                                  v1[31:16], v18[31:16], exp_dpe, exp_mdpe, exp_nfed), UVM_LOW)
+    if (v1[31] != exp_dpe)  `uvm_error("POISON", $sformatf("Status.Detected Parity Error = %0d expected %0d", v1[31], exp_dpe))
+    if (v1[24] != exp_mdpe) `uvm_error("POISON", $sformatf("Status.Master Data Parity Error = %0d expected %0d", v1[24], exp_mdpe))
+    if (v18[17] != exp_nfed) `uvm_error("POISON", $sformatf("DevSts.Non-Fatal Error Detected = %0d expected %0d", v18[17], exp_nfed))
+    // RW1C clear (Command / Device Control written back unchanged)
+    cfg_wr(10'd1,  {16'hB100, v1[15:0]},  sts);
+    cfg_wr(10'd18, {16'h0002, v18[15:0]}, sts);
+    cfg_rd(10'd1,  v1,  sts);
+    cfg_rd(10'd18, v18, sts);
+    if (v1[31] || v1[24] || v18[17])
+      `uvm_error("POISON", $sformatf("error bits not cleared by RW1C: Status=%04h DevSts=%04h", v1[31:16], v18[31:16]))
+  endtask
+endclass : pcie_rc_poison_status_seq

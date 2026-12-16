@@ -13,7 +13,8 @@ SEED      ?= 1
 
 TESTS := pcie_tl_enum_test pcie_tl_rc_mem_test pcie_tl_app_dma_test \
          pcie_tl_mixed_test pcie_tl_mps128_test pcie_tl_fc_stress_test \
-         pcie_tl_ur_test pcie_tl_err_test pcie_tl_app_ur_test
+         pcie_tl_ur_test pcie_tl_err_test pcie_tl_app_ur_test \
+         pcie_tl_poison_test
 
 # Stage 3 advanced tests (docs/review.md section 7)
 TESTS += pcie_adv_tag_test pcie_adv_fc_wrap_test pcie_adv_b2b_test pcie_adv_bar_len_test \

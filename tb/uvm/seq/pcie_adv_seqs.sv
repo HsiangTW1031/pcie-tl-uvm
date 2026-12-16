@@ -801,7 +801,7 @@ class pcie_adv_cov_dir extends pcie_adv_rc_seq;
       send(t);
       t = mk0(TLP_MWR, "mwr_tc_attr");
       t.addr = bar(32'h200 + k * 8); t.len = 2; t.first_be = 4'hF; t.last_be = 4'hF;
-      t.tc = 3'(k); t.attr = 3'(k); t.ep = (k == 5);            // EP=1: ignored by the RTL (G-03)
+      t.tc = 3'(k); t.attr = 3'(k); t.ep = (k == 5);            // EP=1: discarded, Poisoned TLP Received (G-03)
       t.payload = new[2]; t.payload[0] = $urandom(); t.payload[1] = $urandom();
       send(t);
     end
