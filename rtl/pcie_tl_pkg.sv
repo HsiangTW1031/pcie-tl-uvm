@@ -100,6 +100,22 @@ package pcie_tl_pkg;
     return (f == 10'd0) ? 11'd1024 : {1'b0, f};
   endfunction
 
+  // Is this the final completion of its request? Evaluated on the raw header
+  // DWs of a 3DW Cpl/CplD (Byte Count 0 = 4096, Length 0 = 1024 DW).
+  // Shared by the RX parser and the RX ingress snoop (completion timeout) so
+  // both always agree.
+  function automatic logic cpl_is_last(input logic [31:0] dw0, input logic [31:0] dw1,
+                                       input logic [31:0] dw2);
+    logic        has_data;
+    logic [12:0] bc;
+    logic [10:0] len;
+    has_data = dw0[30];                                   // Fmt[1]
+    bc       = (dw1[11:0] == 12'd0) ? 13'd4096 : {1'b0, dw1[11:0]};
+    len      = field_to_len(dw0[9:0]);
+    return !has_data || (dw1[15:13] != 3'b000) ||          // Cpl, or status != SC
+           ((bc + 13'(dw2[1:0])) <= 13'({len, 2'b00}));
+  endfunction
+
   // Data credits: 1 credit = 4 DW (16 bytes)
   function automatic logic [8:0] data_credits(input logic [10:0] len);
     return 9'((len + 11'd3) >> 2);

@@ -40,7 +40,8 @@ module tb_top;
     .RX_PD_CREDITS  (64),
     .RX_NPH_CREDITS (8),
     .RX_NPD_CREDITS (8),
-    .RX_FIFO_DEPTH  (2048)
+    .RX_FIFO_DEPTH  (2048),
+    .CTO_TICK_CYCLES(4)          // "1 us" = 4 cycles: keeps completion timeouts short
   ) dut (
     .clk               (clk),
     .rst_n             (rst_n),
@@ -95,6 +96,8 @@ module tb_top;
     .cpl_byte_count    (req_if.cpl_byte_count),
     .cpl_lower_addr    (req_if.cpl_lower_addr),
     .cpl_poisoned      (req_if.cpl_poisoned),
+    .cto_valid         (req_if.cto_valid),
+    .cto_tag           (req_if.cto_tag),
     .tgt_wr_valid      (tgt_if.wr_valid),
     .tgt_wr_ready      (tgt_if.wr_ready),
     .tgt_wr_addr       (tgt_if.wr_addr),
@@ -112,7 +115,8 @@ module tb_top;
     .err_malformed     (tgt_if.err_malformed),
     .err_ur            (tgt_if.err_ur),
     .err_unexp_cpl     (tgt_if.err_unexp_cpl),
-    .err_poisoned      (tgt_if.err_poisoned)
+    .err_poisoned      (tgt_if.err_poisoned),
+    .err_cpl_timeout   (tgt_if.err_cpl_timeout)
   );
 
   initial begin

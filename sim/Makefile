@@ -16,14 +16,14 @@ UVM_VER ?= uvm-1.2
 TESTS := pcie_tl_enum_test pcie_tl_rc_mem_test pcie_tl_app_dma_test \
          pcie_tl_mixed_test pcie_tl_mps128_test pcie_tl_fc_stress_test \
          pcie_tl_ur_test pcie_tl_err_test pcie_tl_app_ur_test \
-         pcie_tl_poison_test
+         pcie_tl_poison_test pcie_tl_cpl_timeout_test
 
 # Stage 3 advanced tests (docs/review.md section 7)
 TESTS += pcie_adv_tag_test pcie_adv_fc_wrap_test pcie_adv_b2b_test pcie_adv_bar_len_test \
          pcie_adv_cpl_status_test pcie_adv_cov_closure_test pcie_adv_link_flap_test
 # Link-down / slow-application regressions for the R-01, R-02 (G-14), R-03 (G-09), T-01 fixes
 TESTS += pcie_adv_link_mwr_drop_test pcie_adv_link_fast_flap_test pcie_adv_slow_app_test \
-         pcie_adv_link_raw_test
+         pcie_adv_link_raw_test pcie_adv_cto_test
 
 VCS_OPTS := -full64 -sverilog -ntb_opts $(UVM_VER) -timescale=1ns/1ps \
             -lca -kdb -debug_access+all +lint=TFIPC-L -assert svaext \

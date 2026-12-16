@@ -53,6 +53,8 @@ module pcie_tl_tx
   input  logic         np_valid,
   input  mem_req_t     np_req,
   output logic         np_take,
+  output logic         np_sent_valid,   // MRd header fully transmitted (completion timer start)
+  output logic [4:0]   np_sent_tag,
 
   // ---- Completion source ----
   input  logic         cpl_valid,
@@ -181,6 +183,10 @@ module pcie_tl_tx
   assign p_data_pop   = (state == T_DATA) && (src_q == SRC_P)   && tx_ready;
   assign cpl_data_pop = (state == T_DATA) && (src_q == SRC_CPL) && tx_ready;
   assign cpl_done     = (src_q == SRC_CPL) && tx_valid && tx_ready && tx_eop;
+  // The Completion Timeout starts when the request is transmitted, i.e. its
+  // last DW is accepted by the Data Link Layer (not when it is selected).
+  assign np_sent_valid = (src_q == SRC_NP) && tx_valid && tx_ready && tx_eop;
+  assign np_sent_tag   = hdr_q[1][12:8];               // MRd DW1: {Requester ID, Tag, BEs}
 
   // ---------------------------------------------------------------------------
   // FSM + consumed-credit counters

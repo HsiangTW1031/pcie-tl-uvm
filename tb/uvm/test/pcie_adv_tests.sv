@@ -210,3 +210,12 @@ class pcie_adv_slow_app_test extends pcie_adv_base_test;
   endfunction
   virtual function string dir_name(); return "pcie_adv_slow_app_dir"; endfunction
 endclass
+
+// -----------------------------------------------------------------------------
+// 12. Completion Timeout corner cases (G-02)
+// -----------------------------------------------------------------------------
+class pcie_adv_cto_test extends pcie_adv_base_test;
+  `uvm_component_utils(pcie_adv_cto_test)
+  function new(string name, uvm_component parent); super.new(name, parent); endfunction
+  virtual function string dir_name(); return "pcie_adv_cto_dir"; endfunction
+endclass

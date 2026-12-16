@@ -26,7 +26,8 @@ module pcie_tl_top
   parameter int          RX_PD_CREDITS  = 64,
   parameter int          RX_NPH_CREDITS = 8,
   parameter int          RX_NPD_CREDITS = 8,
-  parameter int          RX_FIFO_DEPTH  = 2048
+  parameter int          RX_FIFO_DEPTH  = 2048,
+  parameter int          CTO_TICK_CYCLES = 250     // clock cycles per microsecond (Completion Timeout)
 ) (
   input  logic         clk,
   input  logic         rst_n,
@@ -92,6 +93,8 @@ module pcie_tl_top
   output logic [12:0]  cpl_byte_count,
   output logic [6:0]   cpl_lower_addr,
   output logic         cpl_poisoned,       // EP=1 on this completion: data is not valid
+  output logic         cto_valid,          // Completion Timeout: read with tag cto_tag aborted (pulse)
+  output logic [4:0]   cto_tag,
 
   // ========================= Application target ============================
   output logic         tgt_wr_valid,
@@ -114,7 +117,8 @@ module pcie_tl_top
   output logic         err_malformed,
   output logic         err_ur,
   output logic         err_unexp_cpl,
-  output logic         err_poisoned        // poisoned TLP received (MWr / CfgWr0 / CplD)
+  output logic         err_poisoned,       // poisoned TLP received (MWr / CfgWr0 / CplD)
+  output logic         err_cpl_timeout     // Completion Timeout (same pulse as cto_valid)
 );
 
   localparam int CPL_BUF_DEPTH = 32 << MPS_SUPPORTED;
@@ -171,6 +175,14 @@ module pcie_tl_top
   logic        ev_poison_req, ev_poison_cpl;
   assign err_poisoned = ev_poison_req | ev_poison_cpl;
 
+  // Completion timeout plumbing (G-02)
+  logic [3:0]  cto_value;
+  logic        cto_disable;
+  logic        np_sent_valid, arrive_final_valid, cpl_bad_valid, cpl_hold_valid, ing_mid_pkt;
+  logic [4:0]  np_sent_tag, arrive_final_tag, cpl_bad_tag, cpl_hold_tag;
+  logic [9:0]  ing_pkt_cnt, prs_pkt_cnt;
+  assign err_cpl_timeout = cto_valid;
+
   // ---------------------------------------------------------------------------
   // Configuration space
   // ---------------------------------------------------------------------------
@@ -199,12 +211,15 @@ module pcie_tl_top
     .ev_rcv_target_abort (ev_rcv_ca_cpl),
     .ev_poison_req       (ev_poison_req),
     .ev_poison_cpl       (ev_poison_cpl),
+    .ev_cpl_timeout      (cto_valid),
     .mem_en              (mem_en),
     .bus_master_en       (bus_master_en),
     .bar0_base           (bar0_base),
     .bar0_mask           (bar0_mask),
     .mps                 (mps),
     .mrrs                (mrrs),
+    .cto_value           (cto_value),
+    .cto_disable         (cto_disable),
     .completer_id        (completer_id)
   );
 
@@ -265,7 +280,16 @@ module pcie_tl_top
     .ev_rcv_ur_cpl   (ev_rcv_ur_cpl),
     .ev_rcv_ca_cpl   (ev_rcv_ca_cpl),
     .ev_poison_req   (ev_poison_req),
-    .ev_poison_cpl   (ev_poison_cpl)
+    .ev_poison_cpl   (ev_poison_cpl),
+    .arrive_final_valid (arrive_final_valid),
+    .arrive_final_tag   (arrive_final_tag),
+    .cpl_bad_valid      (cpl_bad_valid),
+    .cpl_bad_tag        (cpl_bad_tag),
+    .cpl_hold_valid     (cpl_hold_valid),
+    .cpl_hold_tag       (cpl_hold_tag),
+    .ing_pkt_cnt        (ing_pkt_cnt),
+    .ing_mid_pkt        (ing_mid_pkt),
+    .prs_pkt_cnt        (prs_pkt_cnt)
   );
 
   // ---------------------------------------------------------------------------
@@ -311,7 +335,8 @@ module pcie_tl_top
   // ---------------------------------------------------------------------------
   pcie_tl_requester #(
     .P_DATA_DEPTH (2 * CPL_BUF_DEPTH),
-    .CPL_BUDGET   (CPL_BUDGET)
+    .CPL_BUDGET   (CPL_BUDGET),
+    .CTO_TICK_CYCLES (CTO_TICK_CYCLES)
   ) u_requester (
     .clk             (clk),
     .rst_n           (rst_n),
@@ -341,7 +366,22 @@ module pcie_tl_top
     .np_take         (rq_np_take),
     .tag_outstanding (tag_outstanding),
     .tag_free_valid  (tag_free_valid),
-    .tag_free        (tag_free)
+    .tag_free        (tag_free),
+    .cto_value          (cto_value),
+    .cto_disable        (cto_disable),
+    .np_sent_valid      (np_sent_valid),
+    .np_sent_tag        (np_sent_tag),
+    .arrive_final_valid (arrive_final_valid),
+    .arrive_final_tag   (arrive_final_tag),
+    .cpl_bad_valid      (cpl_bad_valid),
+    .cpl_bad_tag        (cpl_bad_tag),
+    .cpl_hold_valid     (cpl_hold_valid),
+    .cpl_hold_tag       (cpl_hold_tag),
+    .ing_pkt_cnt        (ing_pkt_cnt),
+    .ing_mid_pkt        (ing_mid_pkt),
+    .prs_pkt_cnt        (prs_pkt_cnt),
+    .cto_valid          (cto_valid),
+    .cto_tag            (cto_tag)
   );
 
   // ---------------------------------------------------------------------------
@@ -380,6 +420,8 @@ module pcie_tl_top
     .np_valid      (rq_np_valid),
     .np_req        (rq_np_req),
     .np_take       (rq_np_take),
+    .np_sent_valid (np_sent_valid),
+    .np_sent_tag   (np_sent_tag),
     .cpl_valid     (cp_valid),
     .cpl_desc      (cp_desc),
     .cpl_done      (cp_done),

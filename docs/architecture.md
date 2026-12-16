@@ -47,7 +47,7 @@
 | MSI / MSI-X / INTx (含 Assert_INTx Message) | RTL 缺少，Interrupt Pin = 0 | |
 | AER (Advanced Error Reporting) | RTL 缺少，Extended Config Space 全讀 0 | |
 | ERR_COR / ERR_NONFATAL / ERR_FATAL Message 發送 | RTL 缺少，TX 沒有 Message 來源 | 見 G-05 |
-| Completion Timeout | RTL 缺少 | 見 G-02 |
+| Completion Timeout | 已實作 | Range A (50 us - 10 ms) 加預設值，可關閉；見 9.5 |
 | Poisoned TLP (EP bit) 處理與產生 | RTL 缺少，EP bit 未解碼 | 見 G-03 |
 | Power Management Capability、PM Message、ASPM | RTL 缺少 | 見 G-12 |
 | Message 接收處理 (Set_Slot_Power_Limit、Vendor Defined 等) | 一律靜默丟棄 | 見 G-11 |
@@ -276,6 +276,8 @@ flowchart LR
 | `cpl_byte_count` | output | 13 | clk | Byte Count (欄位 0 已解碼為 4096) |
 | `cpl_lower_addr` | output | 7 | clk | Lower Address |
 | `cpl_poisoned` | output | 1 | clk | 這筆 Completion 帶 EP=1：資料照送，但不可信任 (與 `cpl_*` 同拍有效) |
+| `cto_valid` | output | 1 | clk | Completion Timeout：Tag 為 `cto_tag` 的讀取已中止，之前已送出的部分資料作廢 (單拍脈衝) |
+| `cto_tag` | output | 5 | clk | 逾時讀取的 Tag，`cto_valid` 同拍有效 |
 | `tgt_wr_valid` | output | 1 | clk | BAR0 寫入 valid |
 | `tgt_wr_ready` | input | 1 | clk | BAR0 寫入 ready |
 | `tgt_wr_addr` | output | 32 | clk | BAR0 內的 byte offset，DW 對齊 |
@@ -294,6 +296,7 @@ flowchart LR
 | `err_ur` | output | 1 | clk | 收到 Unsupported Request (P 或 NP)，單拍脈衝 |
 | `err_unexp_cpl` | output | 1 | clk | 收到 Unexpected Completion，單拍脈衝 |
 | `err_poisoned` | output | 1 | clk | 收到 Poisoned TLP (MWr / CfgWr0 / CplD)，單拍脈衝 |
+| `err_cpl_timeout` | output | 1 | clk | Completion Timeout，與 `cto_valid` 相同的脈衝 |
 
 ### 4.3 介面時序約定
 
@@ -481,12 +484,17 @@ Endpoint 必須宣告無限 Completion credit，所以只有在 RX 緩衝確定�
 | | | | 14:12 | Max_Read_Request_Size | RW | `3'b010` (512B) | 無作用 |
 | | | | 其餘 | | RO | 0 | 寫入遮罩 `16'h78FF`，reset 值 `16'h2810` |
 | 0x48 | 18 | Device Status | 16 | Correctable Error Detected | RW1C | 0 | 沒有任何來源會設 1 |
-| | | | 17 | Non-Fatal Error Detected | RW1C | 0 | 收到 poisoned TLP 時設 1 (沒有 AER，以 Non-Fatal 回報) |
+| | | | 17 | Non-Fatal Error Detected | RW1C | 0 | 收到 poisoned TLP 或 Completion Timeout 時設 1 (沒有 AER，以 Non-Fatal 回報) |
 | | | | 18 | Fatal Error Detected | RW1C | 0 | `err_malformed` 時設 1 |
 | | | | 19 | Unsupported Request Detected | RW1C | 0 | `err_ur` 時設 1 |
 | 0x4C | 19 | Link Capabilities | 3:0 / 9:4 | Max Link Speed / Max Link Width | RO | 1 / 1 | 2.5 GT/s、x1 |
 | 0x50 | 20 | Link Control | 15:0 | | RO | 0 | |
 | | | Link Status | 19:16 / 25:20 | Current Speed / Negotiated Width | RO | 1 / 1 | |
+| 0x64 | 25 | Device Capabilities 2 | 3:0 | Completion Timeout Ranges Supported | RO | `4'b0001` | Range A (50 us - 10 ms) |
+| | | | 4 | Completion Timeout Disable Supported | RO | 1 | |
+| 0x68 | 26 | Device Control 2 | 3:0 | Completion Timeout Value | RW | 0 | 0000b: 16384 us；0001b: 64 us；0010b: 4096 us；其餘當成 0000b |
+| | | | 4 | Completion Timeout Disable | RW | 0 | 1 = 不逾時 |
+| | | Device Status 2 | 31:16 | | RO | 0 | |
 
 存取細節：
 
@@ -643,6 +651,34 @@ EP bit 只對帶 data 的 TLP 解碼 (`h_ep = hdr[0][14] && Fmt[1]`)。錯誤只
 
 註：poisoned CfgWr0「回 UR Completion、以 Poisoned TLP Received 記錄」的作法，請對照所用的 Base Spec 版本確認 (不同版本對 Configuration Write 的 poisoned 處理描述略有不同)。
 
+
+### 9.5 Completion Timeout (G-02)
+
+設定：Device Control 2 [3:0] 選擇逾時上限 L，[4] 關閉逾時。L = 64 us (0001b)、4096 us (0010b)、16384 us (0000b 與其他值)。參數 `CTO_TICK_CYCLES` = 每 1 us 的 clock 數 (預設 250，即 250 MHz；TB 用 4 以縮短模擬)。
+
+每個 Tag 的狀態 (`pcie_tl_requester.sv`)：
+
+| 狀態 | 意義 | 離開條件 |
+|---|---|---|
+| FREE | 可配置 | 應用端 MRd 握手 → QUEUED |
+| QUEUED | 已配 Tag，MRd 還在 NP 佇列 / TX | MRd 最後一個 DW 被 `tx_ready` 接受 (`np_sent`) → ACTIVE，計時開始 |
+| ACTIVE | 等 Completion，計時中 | 最後一筆 Completion 進 RX buffer (ingress snoop) → ARRIVED；交付完成 → FREE；逾時 → QUAR |
+| ARRIVED | 最後一筆 Completion 已進入 RX buffer，等 parser 交給應用端；age 照算但不會逾時 | 交付完成 → FREE；該 Completion 被判 Malformed (`cpl_bad`)，或 parser 已消化它卻沒有交付 (封包數超過進入時記下的快照：缺 SOP 等 framing 錯誤、Requester ID 已改變而判成 Unexpected) → ACTIVE，age 保留 |
+| QUAR | 已逾時，隔離中 (Tag 不再被視為 outstanding) | 至少 L 之後 → DRAIN |
+| DRAIN | 等 parser 消化完 QUAR 結束前已進入 RX buffer 的所有 TLP | 完成 → FREE，釋放預留量 |
+
+- 計時：1 us tick → 每 E = L/4 一個 epoch，每個 Tag 一個 4-bit age。age ≥ 5 逾時，所以逾時發生在送出後 (L, 1.25L] (另加最多 32 cycle 的掃描延遲；每個 cycle 檢查一個 Tag)。
+- 「收到」以進入 RX buffer 為準 (ingress snoop)，不是交給應用端的時間：應用端收得慢不會造成誤判。Snoop 與 parser 共用 `cpl_is_last()` (Byte Count 0 = 4096、Length 0 = 1024)。
+- Parser 正在判斷或交付該 Tag 的 Completion 時不會逾時 (`cpl_hold`)，所以 `cto_valid` 之後不會再有該 Tag 的資料交給應用端。
+- 逾時後到達的 Completion：Tag 已不是 outstanding，依 Unexpected Completion 丟棄 (`err_unexp_cpl`)。隔離期間 Tag 不會再配出，RX 預留量也不釋放，所以遲到的 Completion 不會配對到新請求，也不會讓 RX buffer 溢位。
+- 逾時：`cto_valid` / `cto_tag`、`err_cpl_timeout`，Device Status.Non-Fatal Error Detected = 1。
+- 關閉 (DevCtl2[4] = 1)：不逾時，age 照常累加；重新開啟時已超過 L 的請求會立即逾時。執行中改變 DevCtl2 的效果由實作決定 (規格允許)。
+- Link down：所有 Tag 回 FREE。
+
+限制：
+- 隔離期之後 (送出後約 2.25L 以上) 才到的 Completion 不受保護，可能配對到重新配出的 Tag。
+- 中間某一筆 Completion 遺失但最後一筆有到時，計時依最後一筆停止，不會逾時 (屬於 G-10：沒有檢查每個 Tag 的剩餘 Byte Count)。
+
 ---
 
 ## 10. Spec gaps / 規格差異
@@ -658,7 +694,7 @@ EP bit 只對帶 data 的 TLP 解碼 (`h_ep = hdr[0][14] && Fmt[1]`)。錯誤只
 | ID | 差異 | 規格要求 | RTL 現況 | 位置 |
 |---|---|---|---|---|
 | G-01 | **[已修正]** 預期中的 Cpl (無資料) 帶 TD=1 時，digest DW 沒有被消耗 | 不支援 ECRC 檢查的接收端必須忽略 digest，TLP 仍須正常處理 | `S_DECIDE` 直接進 `S_CPL_NODATA`，該狀態不 pop FIFO。digest 殘留在 RX FIFO，下一個 TLP 到達時被當成「沒有 SOP 的資料」報 Malformed，並多 pop 一筆長度 FIFO，之後所有 TLP 的長度都對不上，RX 永久失去同步。只要 Host 對 UR / CA 的 Completion 加上 ECRC 就會觸發 | `rtl/pcie_tl_rx.sv:285`, `:497`, `:561-563` |
-| G-02 | 沒有 Completion Timeout | Requester 必須實作 Completion Timeout (除非經 Device Control 2 關閉) | Completion 遺失時 Tag 與預留量永遠不會釋放。累積後 `req_ready` 對讀取永久為 0，只有 `link_up` 掉下才能恢復 | `rtl/pcie_tl_requester.sv:156-174`, `rtl/pcie_tl_rx.sv:577` |
+| G-02 | **[已修正]** 沒有 Completion Timeout | Requester 必須實作 Completion Timeout (除非經 Device Control 2 關閉) | Completion 遺失時 Tag 與預留量永遠不會釋放。累積後 `req_ready` 對讀取永久為 0，只有 `link_up` 掉下才能恢復 | `rtl/pcie_tl_requester.sv:156-174`, `rtl/pcie_tl_rx.sv:577` |
 | G-03 | **[已修正]** 忽略 Poisoned TLP (EP=1) | 收到 poisoned MWr 不得用其資料改變控制狀態，且須記錄錯誤 (Status.Detected Parity Error 等)；poisoned CplD 須通知 requester | `hdr[0][14]` 完全沒有解碼。EP=1 的 MWr 照常寫入 target，EP=1 的 CplD 當成正常資料交給應用端，沒有任何指示訊號 | `rtl/pcie_tl_rx.sv:196-200`, `:458-469`, `:484-498` |
 
 ### 10.2 Med

@@ -44,6 +44,8 @@ class pcie_adv_scoreboard extends pcie_tl_scoreboard;
     app_np.delete();
     app_rd.delete();
     app_cpl_exp.delete();
+    cto_time.delete();                  // link down ends every quarantine (tags restart)
+    cto_lim.delete();
     n_flush++;
     `uvm_info("SB_ADV", $sformatf("link down #%0d: all pending predictions discarded", n_flush), UVM_LOW)
   endfunction
@@ -70,6 +72,7 @@ class pcie_adv_link_driver extends pcie_link_driver;
   // helper flop tx_in_pkt of pcie_link_if is not cleared by link_up and would
   // make a_tx_no_bubble fire after every truncated TLP (review finding T-01).
   protected bit tx_hold_req, tx_held;
+  bit          no_sop_next;              // drive the next RC->DUT TLP without SOP (error injection)
 
   function new(string name, uvm_component parent);
     super.new(name, parent);
@@ -131,6 +134,12 @@ class pcie_adv_link_driver extends pcie_link_driver;
 
   // Take the link down for `down_cycles` clocks. The TLP being driven (if any)
   // is truncated and dropped, like a real DLL would do.
+  // Park tx_ready low at the next TLP boundary (and keep it low) / release it.
+  // A request already selected by the DUT then waits untransmitted.
+  function void hold_tx(bit on);
+    tx_hold_req = on;
+  endfunction
+
   task bounce(int unsigned down_cycles = 16, bit tx_clean = 1);
     if (tx_clean) begin
       tx_hold_req = 1;
@@ -156,7 +165,7 @@ class pcie_adv_link_driver extends pcie_link_driver;
     pcie_tlp_item t;
     bit [31:0]    dw[$];
     int unsigned  epoch;
-    bit           aborted;
+    bit           aborted, nosop;
     forever begin
       seq_item_port.get_next_item(t);
       sync_cb();
@@ -169,6 +178,8 @@ class pcie_adv_link_driver extends pcie_link_driver;
       end while (epoch != n_bounce || !link_is_up);
       t.pack_dw(dw);
       aborted = 0;
+      nosop   = no_sop_next;
+      no_sop_next = 0;
       `uvm_info("LINK_DRV", $sformatf("RC -> DUT : %s", t.convert2string()), UVM_HIGH)
       for (int i = 0; i < dw.size(); i++) begin
         if (t.bubbles && i > 0 && $urandom_range(0, 3) == 0) begin
@@ -181,7 +192,7 @@ class pcie_adv_link_driver extends pcie_link_driver;
         end
         vif.drv_cb.rx_valid <= 1'b1;
         vif.drv_cb.rx_data  <= dw[i];
-        vif.drv_cb.rx_sop   <= (i == 0);
+        vif.drv_cb.rx_sop   <= (i == 0) && !nosop;
         vif.drv_cb.rx_eop   <= (i == dw.size() - 1);
         do @(vif.drv_cb); while (vif.drv_cb.rx_ready !== 1'b1 && link_is_up);
         if (!link_is_up) begin

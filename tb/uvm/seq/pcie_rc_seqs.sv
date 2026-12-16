@@ -388,10 +388,21 @@ class pcie_rc_responder_seq extends pcie_rc_base_seq;
     int unsigned  remain_dw;
     int unsigned  remain_bc;
     bit           first;
+    bit           partial;      // never send the last completion (completion timeout)
   } rd_ctx_t;
 
   protected rd_ctx_t pending[$];
   protected event    pending_ev;
+
+  // Completion timeout stimulus (G-02). Random per read, or directed for the
+  // next N reads (drop_next etc. take precedence). Reads to the UR window are
+  // always answered.
+  int unsigned drop_pct    = 0;   // never answer the read
+  int unsigned partial_pct = 0;   // answer all but the last completion
+  int unsigned late_pct    = 0;   // answer after late_cycles (from receipt of the read)
+  int unsigned late_cycles = 0;
+  int unsigned drop_next, partial_next, late_next;
+  int unsigned n_dropped, n_partial, n_late, late_pending;
 
   function new(string name = "pcie_rc_responder_seq");
     super.new(name);
@@ -421,8 +432,52 @@ class pcie_rc_responder_seq extends pcie_rc_base_seq;
         c.remain_dw = t.len;
         c.remain_bc = pcie_tl_util::calc_byte_count(t.len, t.first_be, t.last_be);
         c.first     = 1;
-        pending.push_back(c);
-        ->pending_ev;
+        c.partial   = 0;
+        begin
+          pcie_link_agent_cfg lc = ecfg.link_cfg;
+          bit ur  = (t.addr >= lc.ur_base) && (t.addr <= lc.ur_limit);
+          int fate = 0;                                    // 0 normal 1 drop 2 partial 3 late
+          if (!ur) begin
+            if      (drop_next    != 0) begin drop_next--;    fate = 1; end
+            else if (partial_next != 0) begin partial_next--; fate = 2; end
+            else if (late_next    != 0) begin late_next--;    fate = 3; end
+            else begin
+              int unsigned r = $urandom_range(1, 100);
+              if      (r <= drop_pct)                         fate = 1;
+              else if (r <= drop_pct + partial_pct)           fate = 2;
+              else if (r <= drop_pct + partial_pct + late_pct) fate = 3;
+            end
+          end
+          case (fate)
+            1: begin
+              n_dropped++;
+              `uvm_info("HOST", $sformatf("dropping read tag %02h (no completion)", t.tag), UVM_MEDIUM)
+            end
+            3: begin
+              n_late++;
+              late_pending++;
+              `uvm_info("HOST", $sformatf("read tag %02h answered %0d cycles late", t.tag, late_cycles), UVM_MEDIUM)
+              fork
+                automatic rd_ctx_t lcx = c;
+                begin
+                  repeat (late_cycles) @(posedge lc.vif.clk);
+                  pending.push_back(lcx);
+                  late_pending--;
+                  ->pending_ev;
+                end
+              join_none
+            end
+            default: begin
+              if (fate == 2) begin
+                c.partial = 1;
+                n_partial++;
+                `uvm_info("HOST", $sformatf("read tag %02h: last completion withheld", t.tag), UVM_MEDIUM)
+              end
+              pending.push_back(c);
+              ->pending_ev;
+            end
+          endcase
+        end
       end
     end
   endtask
@@ -473,6 +528,10 @@ class pcie_rc_responder_seq extends pcie_rc_base_seq;
         end
         if (chunk > to_mps)      chunk = to_mps;
         if (chunk > x.remain_dw) chunk = x.remain_dw;
+        if (x.partial && chunk == x.remain_dw) begin   // this would be the last one: withhold
+          pending.delete(idx);
+          continue;
+        end
         c.status  = PCIE_CPL_SC;
         c.len     = chunk;
         c.payload = new[chunk];
@@ -567,3 +626,20 @@ class pcie_rc_poison_status_seq extends pcie_rc_base_seq;
       `uvm_error("POISON", $sformatf("error bits not cleared by RW1C: Status=%04h DevSts=%04h", v1[31:16], v18[31:16]))
   endtask
 endclass : pcie_rc_poison_status_seq
+
+// -----------------------------------------------------------------------------
+// One configuration access (for virtual sequences)
+// -----------------------------------------------------------------------------
+class pcie_rc_cfg_access_seq extends pcie_rc_base_seq;
+  `uvm_object_utils(pcie_rc_cfg_access_seq)
+  bit        wr;
+  bit [9:0]  regn;
+  bit [31:0] data;
+  bit [3:0]  be = 4'hF;
+  bit [2:0]  status;
+  function new(string name = "pcie_rc_cfg_access_seq"); super.new(name); endfunction
+  task body();
+    if (wr) cfg_wr(regn, data, status, be);
+    else    cfg_rd(regn, data, status);
+  endtask
+endclass : pcie_rc_cfg_access_seq

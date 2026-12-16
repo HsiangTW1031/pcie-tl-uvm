@@ -17,7 +17,8 @@ module pcie_tl_requester
   parameter int P_HDR_DEPTH  = 4,
   parameter int P_DATA_DEPTH = 128,     // DW, must hold >= 1 max payload
   parameter int NP_DEPTH     = 4,
-  parameter int CPL_BUDGET   = 512      // DW of RX buffer reserved for completions
+  parameter int CPL_BUDGET   = 512,     // DW of RX buffer reserved for completions
+  parameter int CTO_TICK_CYCLES = 250   // clock cycles per microsecond (completion timeout)
 ) (
   input  logic         clk,
   input  logic         rst_n,
@@ -55,9 +56,26 @@ module pcie_tl_requester
   input  logic         np_take,
 
   // ---- Tag table ----
-  output logic [31:0]  tag_outstanding,
+  output logic [31:0]  tag_outstanding,  // completions for these tags are expected
   input  logic         tag_free_valid,
-  input  logic [4:0]   tag_free
+  input  logic [4:0]   tag_free,
+
+  // ---- Completion timeout (G-02) ----
+  input  logic [3:0]   cto_value,        // Device Control 2 [3:0]
+  input  logic         cto_disable,      // Device Control 2 [4]
+  input  logic         np_sent_valid,    // TX: MRd transmitted
+  input  logic [4:0]   np_sent_tag,
+  input  logic         arrive_final_valid, // RX ingress: final completion arrived
+  input  logic [4:0]   arrive_final_tag,
+  input  logic         cpl_bad_valid,    // RX: completion for this tag dropped as Malformed
+  input  logic [4:0]   cpl_bad_tag,
+  input  logic         cpl_hold_valid,   // RX parser busy with a completion of this tag
+  input  logic [4:0]   cpl_hold_tag,
+  input  logic [9:0]   ing_pkt_cnt,      // RX: TLPs written into the buffer
+  input  logic         ing_mid_pkt,      // RX: a TLP is being written right now
+  input  logic [9:0]   prs_pkt_cnt,      // RX: TLPs consumed by the parser
+  output logic         cto_valid,        // read with tag cto_tag timed out (1-cycle pulse)
+  output logic [4:0]   cto_tag
 );
 
   localparam int MR_W = $bits(mem_req_t);
@@ -67,11 +85,12 @@ module pcie_tl_requester
   // ---------------------------------------------------------------------------
   logic       tag_avail;
   logic [4:0] free_tag;
+  logic [31:0] tag_busy;          // tag not FREE (also quarantined / draining tags)
   always_comb begin
     tag_avail = 1'b0;
     free_tag  = '0;
     for (int i = 31; i >= 0; i--) begin
-      if (!tag_outstanding[i]) begin
+      if (!tag_busy[i]) begin
         tag_avail = 1'b1;
         free_tag  = 5'(i);
       end
@@ -198,25 +217,158 @@ module pcie_tl_requester
   assign np_req   = mem_req_t'(np_dout);
 
   // ---------------------------------------------------------------------------
-  // Outstanding tag table
+  // Tag table + Completion Timeout (G-02)
+  //
+  //   FREE    -> QUEUED   tag allocated at the application handshake
+  //   QUEUED  -> ACTIVE   MRd transmitted (np_sent): timer starts, age = 0
+  //   ACTIVE  -> ARRIVED  final completion entered the RX buffer: timer stops
+  //   ARRIVED -> ACTIVE   that completion was dropped as Malformed (cpl_bad), or the
+  //                       parser consumed it without delivering it (prs_pkt_cnt passed
+  //                       the snapshot taken at arrival: framing error, Requester ID
+  //                       changed, ...): timer resumes with its age kept
+  //   ACTIVE/ARRIVED -> FREE  final completion delivered (tag_free), reservation released
+  //   ACTIVE  -> QUAR     timeout: cto_valid pulse, tag no longer expected, age = 0
+  //   QUAR    -> DRAIN    quarantine of >= L elapsed; snapshot of the RX ingress count
+  //   DRAIN   -> FREE     the parser has consumed every TLP that entered the RX buffer
+  //                       before the end of the quarantine; reservation released
+  //
+  //   Completions arriving during QUAR/DRAIN are dropped as Unexpected, still have
+  //   reserved RX space, and cannot be matched to a new request (tag not reused).
+  //
+  //   Timer: 1 us tick from CTO_TICK_CYCLES, epoch E = L/4, per-tag 4-bit age
+  //   counted on epoch pulses in ACTIVE/ARRIVED/QUAR. Timeout at age >= 5, i.e.
+  //   (L, 1.25L] after transmission (+ <= 32 cycles scan latency). One tag is
+  //   examined per cycle (scan_idx), so at most one timeout per cycle.
+  //   Device Control 2 values: 0001b L = 64 us, 0010b L = 4096 us, else 16384 us.
   // ---------------------------------------------------------------------------
+  localparam logic [2:0] TS_FREE = 3'd0, TS_QUEUED = 3'd1, TS_ACTIVE = 3'd2,
+                         TS_ARRIVED = 3'd3, TS_QUAR = 3'd4, TS_DRAIN = 3'd5;
+
+  logic [2:0] tstate [32];
+  logic [3:0] tage   [32];
+  logic [9:0] tsnap  [32];
+
+  always_comb begin
+    for (int i = 0; i < 32; i++) begin
+      tag_busy[i]        = (tstate[i] != TS_FREE);
+      tag_outstanding[i] = (tstate[i] == TS_ACTIVE) || (tstate[i] == TS_ARRIVED);
+    end
+  end
+
+  // ---- time base ----
+  logic [15:0] cto_pre;
+  logic [12:0] cto_ep, ep_last;
+  logic        us_tick, epoch;
+  always_comb begin
+    case (cto_value)
+      4'b0001: ep_last = 13'd15;      // E =   16 us, L =    64 us (50-100 us)
+      4'b0010: ep_last = 13'd1023;    // E = 1024 us, L =  4096 us (1-10 ms)
+      default: ep_last = 13'd4095;    // E = 4096 us, L = 16384 us (default 50 us-50 ms)
+    endcase
+  end
+  assign us_tick = (cto_pre >= 16'(CTO_TICK_CYCLES - 1));
+  assign epoch   = us_tick && (cto_ep >= ep_last);
+
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      tag_outstanding <= '0;
-      rsv_total       <= '0;
-      for (int i = 0; i < 32; i++) rsv_tag[i] <= '0;
+      cto_pre <= '0;
+      cto_ep  <= '0;
     end else if (!link_up) begin
-      tag_outstanding <= '0;
-      rsv_total       <= '0;
+      cto_pre <= '0;
+      cto_ep  <= '0;
     end else begin
-      if (req_fire_np) begin
-        tag_outstanding[free_tag] <= 1'b1;
-        rsv_tag[free_tag]         <= cpl_rsv(req_len);
+      cto_pre <= us_tick ? 16'd0 : cto_pre + 16'd1;
+      if (us_tick) cto_ep <= epoch ? 13'd0 : cto_ep + 13'd1;
+    end
+  end
+
+  // ---- scanner ----
+  logic [4:0]        scan_idx;
+  logic              scan_hold, cto_fire, quar_end, drain_done, arr_lost;
+  logic signed [9:0] drain_diff;
+  assign scan_hold  = (cpl_hold_valid     && (cpl_hold_tag     == scan_idx)) ||
+                      (arrive_final_valid && (arrive_final_tag == scan_idx));
+  assign cto_fire   = link_up && !cto_disable && (tstate[scan_idx] == TS_ACTIVE) &&
+                      (tage[scan_idx] >= 4'd5) && !scan_hold;
+  assign quar_end   = link_up && (tstate[scan_idx] == TS_QUAR) && (tage[scan_idx] >= 4'd5);
+  assign drain_diff = prs_pkt_cnt - tsnap[scan_idx];
+  assign drain_done = link_up && (tstate[scan_idx] == TS_DRAIN) && !drain_diff[9];
+  // ARRIVED, but the snooped final completion has been consumed by the parser and
+  // the tag is neither being delivered (cpl_hold) nor freed: it was dropped.
+  assign arr_lost   = link_up && (tstate[scan_idx] == TS_ARRIVED) && !drain_diff[9] &&
+                      !scan_hold;
+  assign cto_valid  = cto_fire;
+  assign cto_tag    = scan_idx;
+
+  logic rel_free;      // normal release by the final completion
+  assign rel_free = tag_free_valid &&
+                    ((tstate[tag_free] == TS_ACTIVE) || (tstate[tag_free] == TS_ARRIVED));
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      scan_idx  <= '0;
+      rsv_total <= '0;
+      for (int i = 0; i < 32; i++) begin
+        tstate[i]  <= TS_FREE;
+        tage[i]    <= '0;
+        tsnap[i]   <= '0;
+        rsv_tag[i] <= '0;
       end
-      if (tag_free_valid) tag_outstanding[tag_free] <= 1'b0;
+    end else if (!link_up) begin
+      rsv_total <= '0;
+      for (int i = 0; i < 32; i++) begin
+        tstate[i] <= TS_FREE;
+        tage[i]   <= '0;
+      end
+    end else begin
+      scan_idx <= scan_idx + 5'd1;
+      if (req_fire_np) rsv_tag[free_tag] <= cpl_rsv(req_len);
       rsv_total <= rsv_total
-                 + (req_fire_np    ? 16'(cpl_rsv(req_len)) : 16'd0)
-                 - (tag_free_valid ? 16'(rsv_tag[tag_free]) : 16'd0);
+                 + (req_fire_np ? 16'(cpl_rsv(req_len))    : 16'd0)
+                 - (rel_free    ? 16'(rsv_tag[tag_free])   : 16'd0)
+                 - (drain_done  ? 16'(rsv_tag[scan_idx])   : 16'd0);
+
+      for (int i = 0; i < 32; i++) begin
+        logic [2:0] st;
+        logic [3:0] ag;
+        st = tstate[i];
+        ag = tage[i];
+        if (epoch && (st == TS_ACTIVE || st == TS_ARRIVED || st == TS_QUAR) && ag != 4'hF)
+          ag = ag + 4'd1;
+        case (st)
+          TS_FREE:
+            if (req_fire_np && free_tag == 5'(i)) st = TS_QUEUED;
+          TS_QUEUED:
+            if (np_sent_valid && np_sent_tag == 5'(i)) begin
+              st = TS_ACTIVE;
+              ag = '0;
+            end
+          TS_ACTIVE:
+            if (tag_free_valid && tag_free == 5'(i)) begin
+              st = TS_FREE;
+            end else if (cto_fire && scan_idx == 5'(i)) begin
+              st = TS_QUAR;
+              ag = '0;
+            end else if (arrive_final_valid && arrive_final_tag == 5'(i)) begin
+              st       = TS_ARRIVED;
+              tsnap[i] <= ing_pkt_cnt + 10'd1;   // this TLP is still entering the buffer
+            end
+          TS_ARRIVED:
+            if (tag_free_valid && tag_free == 5'(i))      st = TS_FREE;
+            else if (cpl_bad_valid && cpl_bad_tag == 5'(i)) st = TS_ACTIVE;   // age kept
+            else if (arr_lost && scan_idx == 5'(i))         st = TS_ACTIVE;   // age kept
+          TS_QUAR:
+            if (quar_end && scan_idx == 5'(i)) begin
+              st       = TS_DRAIN;
+              tsnap[i] <= ing_pkt_cnt + (ing_mid_pkt ? 10'd1 : 10'd0);
+            end
+          TS_DRAIN:
+            if (drain_done && scan_idx == 5'(i)) st = TS_FREE;
+          default: st = TS_FREE;
+        endcase
+        tstate[i] <= st;
+        tage[i]   <= ag;
+      end
     end
   end
 

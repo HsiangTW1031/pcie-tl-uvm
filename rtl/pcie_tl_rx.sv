@@ -86,7 +86,18 @@ module pcie_tl_rx
   output logic         ev_rcv_ur_cpl,
   output logic         ev_rcv_ca_cpl,
   output logic         ev_poison_req,    // poisoned MWr / CfgWr0 received (completer side)
-  output logic         ev_poison_cpl     // poisoned CplD received for our own read (requester side)
+  output logic         ev_poison_cpl,    // poisoned CplD received for our own read (requester side)
+
+  // ---- Completion timeout support (G-02) ----
+  output logic         arrive_final_valid, // final completion of a request entered the RX buffer
+  output logic [4:0]   arrive_final_tag,
+  output logic         cpl_bad_valid,      // a completion for one of our tags was dropped as Malformed
+  output logic [4:0]   cpl_bad_tag,
+  output logic         cpl_hold_valid,     // parser is deciding on / delivering a completion for this tag
+  output logic [4:0]   cpl_hold_tag,
+  output logic [9:0]   ing_pkt_cnt,        // TLPs fully written into the RX buffer (wraps)
+  output logic         ing_mid_pkt,        // a TLP is being written into the RX buffer
+  output logic [9:0]   prs_pkt_cnt         // TLPs fully consumed by the parser (wraps)
 );
 
   // ---------------------------------------------------------------------------
@@ -139,6 +150,52 @@ module pcie_tl_rx
 
   assign f_valid = !f_empty;
   assign {f_sop, f_eop, f_data} = f_dout;
+
+  // ---------------------------------------------------------------------------
+  // Ingress snoop for the completion timeout (G-02)
+  //   A completion is "received" when it enters the TL receive buffer, not when
+  //   the parser hands it to a (possibly slow) application. At DW2 of a 3DW
+  //   Cpl/CplD addressed to us, report the tag if this is the request's final
+  //   completion (same cpl_is_last() as the parser). The requester ignores the
+  //   report unless the tag is ACTIVE.
+  // ---------------------------------------------------------------------------
+  logic [31:0] sn_dw0, sn_dw1;
+  logic [10:0] sn_idx;
+  logic        rx_beat;
+  assign rx_beat = rx_valid && rx_ready;
+  assign sn_idx  = rx_sop ? 11'd0 : in_cnt;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      sn_dw0 <= '0;
+      sn_dw1 <= '0;
+    end else if (rx_beat) begin
+      if (sn_idx == 11'd0) sn_dw0 <= rx_data;
+      if (sn_idx == 11'd1) sn_dw1 <= rx_data;
+    end
+  end
+
+  assign arrive_final_valid = rx_beat && (sn_idx == 11'd2) &&
+                              (sn_dw0[31:29] == FMT_3DW_NODATA || sn_dw0[31:29] == FMT_3DW_DATA) &&
+                              (sn_dw0[28:24] == TYPE_CPL) &&
+                              (rx_data[31:16] == completer_id) && (rx_data[15:13] == 3'b000) &&
+                              cpl_is_last(sn_dw0, sn_dw1, rx_data);
+  assign arrive_final_tag   = rx_data[12:8];
+  assign ing_mid_pkt        = (in_cnt != 11'd0) || rx_beat;
+
+  // Packet counters: ingress (EOP written) and parser (EOP popped, any path)
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      ing_pkt_cnt <= '0;
+      prs_pkt_cnt <= '0;
+    end else if (!link_up) begin
+      ing_pkt_cnt <= '0;
+      prs_pkt_cnt <= '0;
+    end else begin
+      if (rx_beat && rx_eop) ing_pkt_cnt <= ing_pkt_cnt + 10'd1;
+      if (f_pop && f_eop)    prs_pkt_cnt <= prs_pkt_cnt + 10'd1;
+    end
+  end
 
   // ---------------------------------------------------------------------------
   // Parser state
@@ -258,12 +315,17 @@ module pcie_tl_rx
 
   // Completion "last" detection:  Byte Count + LowerAddr[1:0] <= Length*4
   logic h_cpl_last;
-  assign h_cpl_last = (h_kind == K_CPL) || (h_cpl_sts != CPL_SC) ||
-                      ((h_cpl_bc + 13'(h_cpl_la[1:0])) <= 13'({h_len, 2'b00}));
+  assign h_cpl_last = cpl_is_last(hdr[0], hdr[1], hdr[2]);   // same function as the ingress snoop
 
   logic h_cpl_expected;
   assign h_cpl_expected = (h_cpl_req_id == completer_id) && (h_cpl_tag[7:5] == 3'b0) &&
                           tag_outstanding[h_cpl_tag[4:0]];
+
+  // Completion timeout must not fire for a tag while the parser decides on or
+  // delivers one of its completions (the match uses tag_outstanding).
+  assign cpl_hold_valid = ((state == S_DECIDE) && (h_kind == K_CPL || h_kind == K_CPLD)) ||
+                          (state == S_CPL_DATA) || (state == S_CPL_NODATA);
+  assign cpl_hold_tag   = (state == S_DECIDE) ? h_cpl_tag[4:0] : cq_tag;
 
   // ---------------------------------------------------------------------------
   // Datapath handshakes (combinational)
@@ -324,6 +386,8 @@ module pcie_tl_rx
   logic pkt_end;        // final word of the current packet consumed
   logic set_malformed, set_ur, set_unexp, set_rcv_ur, set_rcv_ca;
   logic set_poison_req, set_poison_cpl;
+  logic set_cpl_bad;
+  logic [4:0] cpl_bad_tag_q;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -361,6 +425,8 @@ module pcie_tl_rx
       set_rcv_ca     <= 1'b0;
       set_poison_req <= 1'b0;
       set_poison_cpl <= 1'b0;
+      set_cpl_bad    <= 1'b0;
+      cpl_bad_tag_q  <= '0;
     end else if (!link_up) begin
       state         <= S_IDLE;
       pkt_end       <= 1'b0;
@@ -371,10 +437,12 @@ module pcie_tl_rx
       set_rcv_ca    <= 1'b0;
       set_poison_req <= 1'b0;
       set_poison_cpl <= 1'b0;
+      set_cpl_bad    <= 1'b0;
     end else begin
       pkt_end       <= 1'b0;
       set_poison_req <= 1'b0;
       set_poison_cpl <= 1'b0;
+      set_cpl_bad    <= 1'b0;
       set_malformed <= 1'b0;
       set_ur        <= 1'b0;
       set_unexp     <= 1'b0;
@@ -464,6 +532,13 @@ module pcie_tl_rx
 
           if (malformed) begin
             set_malformed <= 1'b1;
+            // A dropped completion for one of our tags: if the ingress snoop had
+            // already stopped that tag's timer, the requester restarts it (G-02).
+            if ((h_kind == K_CPL || h_kind == K_CPLD) &&
+                (h_cpl_req_id == completer_id) && (h_cpl_tag[7:5] == 3'b0)) begin
+              set_cpl_bad   <= 1'b1;
+              cpl_bad_tag_q <= h_cpl_tag[4:0];
+            end
             if (pkt_ended) begin
               pkt_end <= 1'b1;
               state   <= S_IDLE;
@@ -655,5 +730,7 @@ module pcie_tl_rx
   assign ev_rcv_ca_cpl = set_rcv_ca;
   assign ev_poison_req = set_poison_req;
   assign ev_poison_cpl = set_poison_cpl;
+  assign cpl_bad_valid = set_cpl_bad;
+  assign cpl_bad_tag   = cpl_bad_tag_q;
 
 endmodule : pcie_tl_rx

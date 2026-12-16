@@ -94,7 +94,7 @@ flowchart LR
 | E-4 | Scoreboard 預期 CfgWr0 的 Completion 使用舊的 Completer ID | 把 RTL 的行為 (G-21) 寫進了參考模型 |
 | E-5 | `pcie_rc_mem_rand_seq` 對 Length > 1 的請求隨機產生 BE，包含不連續的組合 | Length ≥ 3 (或 2 DW 非 QW 對齊) 的不連續 BE 在規格上不合法，屬於無效激勵 |
 | E-6 | `pcie_tlp_item` 的 `td`、`ep`、`force_4dw`、`bcm` 欄位沒有任何 sequence 使用 | TD / EP / 4DW 的情境完全沒有被測到 |
-| E-7 | Scoreboard 忽略 `ep`，也沒有 Completion Timeout 的模型 | G-02、G-03 修正後需要補預測邏輯 (G-03 部分已補：MWr 丟棄、CfgWr0 UR、CplD `poisoned` 旗標、`EV_POISONED` 事件計數) |
+| E-7 | Scoreboard 忽略 `ep`，也沒有 Completion Timeout 的模型 | 已補：G-03 (MWr 丟棄、CfgWr0 UR、CplD `poisoned`、`EV_POISONED`)；G-02 (`write_cto`：逾時時間窗、誤逾時、隔離期 Tag 重用、遲到 Completion 視為 Unexpected) |
 | E-8 | 沒有任何 sequence 操作 `link_up` 或在流量中 reset | Link down 與 reset 行為未驗證 |
 | E-9 | Ordering 只檢查「MRd 不越過較早的 MWr」 | Completion 與 Posted、Completion 與 NP 之間的規則沒有檢查 |
 | E-10 | Host responder 不會產生 CA、CRS、保留 Status，也不會回資料量錯誤的 Completion | `cg_app_cpl` 的 `ca` bin 無法被打到 |
@@ -164,7 +164,7 @@ flowchart LR
 | TL-REQ-007 | MRd 長度不超過 Max_Read_Request_Size | P2 | DIR | `cg_req.x_len_mrrs` (新增) | 未覆蓋；RTL 不支援 (G-06) |
 | TL-REQ-008 | MWr payload 與 header 的相對時序 (payload 先到、後到、中間有間隔) | P2 | SB | `cg_req.cp_wd_phase` (新增) | 部分：有 `data_gaps`，沒有 payload 先到 |
 | TL-REQ-009 | Requester ID 使用擷取到的 Bus / Device | P1 | SB | — | 已由 `pcie_tl_app_dma_test` 覆蓋 |
-| TL-REQ-010 | Completion Timeout | P2 | DIR | `cg_req.cp_timeout` (新增) | 未覆蓋；RTL 不支援 (G-02) |
+| TL-REQ-010 | Completion Timeout | P2 | DIR | `pcie_tl_scoreboard::cg_cto` / `cg_cto_after` | 已覆蓋：`pcie_tl_cpl_timeout_test`、`pcie_adv_cto_test` |
 | TL-CPL-001 | 單一 CplD 完成一筆讀取，資料送達應用端並釋放 Tag | P1 | SB | `cg_app_cpl` | 已由 `pcie_tl_app_dma_test` 覆蓋 |
 | TL-CPL-002 | 多個 CplD (在 RCB 分割)，`cpl_last` 只在最後一包 | P1 | SB + SVA | `cg_app_cpl.x_sts_last` | 已由 `pcie_tl_app_dma_test` 覆蓋 |
 | TL-CPL-003 | 不同 Tag 的 Completion 交錯到達 | P1 | SB | `cg_cpl.cp_interleave` (新增) | 部分：responder 會交錯，但沒有覆蓋點 |
@@ -330,7 +330,7 @@ flowchart LR
 | CC-43 | 讀取完成後又收到同一個 Tag 的 Completion | Unexpected Completion | 正確：Tag 已釋放 | 未覆蓋 |
 | CC-44 | 多包 Completion 的中間包回 UR 或 CA | 該請求立即結束 | 正確：`cq_last` 在 Status ≠ SC 時成立 (`pcie_tl_rx.sv:254`) | 部分：UR 只出現在第一包 |
 | CC-45 | Completion 回傳的資料量超過請求 | 錯誤 | 有差異 (G-10)：照常送給應用端，可能超出預留的緩衝 | 未覆蓋 |
-| CC-46 | Completion 永遠不來 | Completion Timeout 後釋放資源並回報 | 有差異 (G-02，High)：Tag 與預留量永久遺失 | 未覆蓋 |
+| CC-46 | Completion 永遠不來 | Completion Timeout 後釋放資源並回報 | 已修正：逾時、隔離後釋放 Tag 與預留量 | 已覆蓋 (`pcie_adv_cto_test` 32 Tag 用盡後恢復) |
 | CC-47 | Unexpected Completion 的 Status 為 UR | 不應影響 Received Master Abort | 有差異 (G-24)：仍會設定 | 未覆蓋 |
 
 ### 3.7 Link、Reset 與時序

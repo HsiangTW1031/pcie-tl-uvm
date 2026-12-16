@@ -43,6 +43,10 @@ module tb_smoke;
   logic [12:0] cpl_byte_count;
   logic [6:0]  cpl_lower_addr;
   logic        cpl_poisoned, err_poisoned;
+  logic        cto_valid, err_cpl_timeout;
+  logic [4:0]  cto_tag;
+  int          n_cto = 0;
+  always @(posedge clk) if (cto_valid === 1'b1) n_cto++;
 
   logic        tgt_wr_valid, tgt_wr_ready, tgt_rd_valid, tgt_rd_ready, tgt_rdata_valid;
   logic [31:0] tgt_wr_addr, tgt_wr_data, tgt_rd_addr, tgt_rdata;
@@ -92,7 +96,7 @@ module tb_smoke;
     forever begin
       @(posedge clk);
       if (rx_q.size() > 0) begin
-        pkt_c p = rx_q.pop_front();
+        automatic pkt_c p = rx_q.pop_front();
         if (p.dw[0][28:24] == TYPE_MEM && p.dw[0][30]) rc_p_sent++;
         else if (p.dw[0][28:24] != TYPE_CPL)           rc_np_sent++;
         for (int i = 0; i < p.dw.size(); i++) begin
@@ -144,26 +148,26 @@ module tb_smoke;
     forever begin
       @(posedge clk);
       if (tx_req_q.size() > 0) begin
-        pkt_c p = tx_req_q.pop_front();
-        logic [2:0]  fmt  = p.dw[0][31:29];
-        logic [10:0] len  = field_to_len(p.dw[0][9:0]);
-        logic [63:0] addr = fmt[0] ? {p.dw[2], p.dw[3][31:2], 2'b00} : {32'h0, p.dw[2][31:2], 2'b00};
-        int          hl   = fmt[0] ? 4 : 3;
-        logic [3:0]  fbe  = p.dw[1][3:0];
-        logic [3:0]  lbe  = p.dw[1][7:4];
+        automatic pkt_c p = tx_req_q.pop_front();
+        automatic logic [2:0]  fmt  = p.dw[0][31:29];
+        automatic logic [10:0] len  = field_to_len(p.dw[0][9:0]);
+        automatic logic [63:0] addr = fmt[0] ? {p.dw[2], p.dw[3][31:2], 2'b00} : {32'h0, p.dw[2][31:2], 2'b00};
+        automatic int          hl   = fmt[0] ? 4 : 3;
+        automatic logic [3:0]  fbe  = p.dw[1][3:0];
+        automatic logic [3:0]  lbe  = p.dw[1][7:4];
         if (fmt[1]) begin
           // MWr: byte-enable merge into host memory
           for (int i = 0; i < len; i++) begin
-            logic [3:0]  be  = (i == 0) ? fbe : ((i == len - 1) ? lbe : 4'hF);
-            logic [31:0] old = host_rd(addr + 64'(i * 4));
+            automatic logic [3:0]  be  = (i == 0) ? fbe : ((i == len - 1) ? lbe : 4'hF);
+            automatic logic [31:0] old = host_rd(addr + 64'(i * 4));
             for (int b = 0; b < 4; b++)
               if (be[b]) old[b*8 +: 8] = p.dw[hl + i][b*8 +: 8];
             host_mem[addr + 64'(i * 4)] = old;
           end
         end else begin
           // MRd: reply with a single CplD (host RCB not modelled)
-          pkt_c c = new();
-          logic [12:0] bc = calc_byte_count(len, fbe, lbe);
+          automatic pkt_c c = new();
+          automatic logic [12:0] bc = calc_byte_count(len, fbe, lbe);
           c.dw.push_back({FMT_3DW_DATA, TYPE_CPL, 14'h0, len_to_field(len)});
           c.dw.push_back({RC_ID, CPL_SC, 1'b0, bc[11:0]});
           c.dw.push_back({p.dw[1][31:16], p.dw[1][15:8], 1'b0, addr[6:2], first_be_offset(fbe)});
@@ -414,7 +418,7 @@ module tb_smoke;
     wait_cpl(c);
     if (c != null) check(c.dw[1][15:13] == CPL_UR, "MRd 64-bit outside BAR -> UR");
     begin
-      int ur0 = n_ur;
+      automatic int ur0 = n_ur;
       d = '{32'h1};
       rx_q.push_back(mk_mem(1, 64'h8000_0000, 1, 4'hF, 4'h0, d));
       repeat (50) @(posedge clk);
@@ -424,7 +428,7 @@ module tb_smoke;
     // ---------------- 5. Malformed ----------------
     $display("[%0t] --- Test 5: malformed TLP (payload > MPS)", $time);
     begin
-      int m0 = n_malformed;
+      automatic int m0 = n_malformed;
       d.delete();
       for (int i = 0; i < 40; i++) d.push_back(i);
       rx_q.push_back(mk_mem(1, 64'hF000_0000, 40, 4'hF, 4'hF, d));
@@ -445,7 +449,7 @@ module tb_smoke;
     app_cpl_data.delete();
     app_req(0, 64'h1_0000_0000, 16, none, tag);
     begin
-      int to = 0;
+      automatic int to = 0;
       while (app_cpl_last_cnt == 0 && to < 2000) begin @(posedge clk); to++; end
     end
     check(app_cpl_data.size() == 16, $sformatf("app completion size %0d", app_cpl_data.size()));
@@ -456,7 +460,7 @@ module tb_smoke;
     app_cpl_last_cnt = 0;
     for (int k = 0; k < 4; k++) app_req(0, 64'h0000_2000 + 64'(k * 64), 8, none, tag);
     begin
-      int to = 0;
+      automatic int to = 0;
       while (app_cpl_last_cnt < 4 && to < 4000) begin @(posedge clk); to++; end
     end
     check(app_cpl_last_cnt == 4, "4 outstanding reads completed");
@@ -464,7 +468,7 @@ module tb_smoke;
     // ---------------- 7. Flow control ----------------
     $display("[%0t] --- Test 7: partner flow-control blocking", $time);
     begin
-      logic [7:0] ph0 = fc_ph_cons;
+      automatic logic [7:0] ph0 = fc_ph_cons;
       fc_ph_limit = fc_ph_cons + 8'd1;          // room for exactly one posted header
       d = '{32'h1, 32'h2};
       app_req(1, 64'h3000, 2, d, tag);
@@ -483,6 +487,7 @@ module tb_smoke;
     check(n_malformed == 1, "no unexpected malformed TLPs");
     check(err_unexp_cpl == 0, "no unexpected completions");
     check(err_poisoned  == 0, "no poisoned TLPs");
+    check(n_cto == 0, "no completion timeouts");
 
     $display("==========================================================");
     $display(" SMOKE TEST %s : %0d checks, %0d errors", (errors == 0) ? "PASSED" : "FAILED", checks, errors);

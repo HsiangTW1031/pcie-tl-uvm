@@ -133,6 +133,8 @@ class pcie_tl_env_cfg extends uvm_object;
   int        rx_nph_credits = 8;
   int        rx_npd_credits = 8;
   int        rx_fifo_depth  = 2048;  // DW
+  int        cto_tick_cycles = 4;    // pcie_tl_top CTO_TICK_CYCLES (cycles per "us")
+  int        clk_ns          = 4;    // tb_top clock period
 
   // Completion buffer budget of the requester (pcie_tl_top CPL_BUDGET)
   function int cpl_budget();

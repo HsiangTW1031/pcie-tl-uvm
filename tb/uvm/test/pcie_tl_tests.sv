@@ -166,3 +166,9 @@ class pcie_tl_poison_test extends pcie_tl_base_test;
   function new(string name, uvm_component parent); super.new(name, parent); endfunction
   virtual function string vseq_name(); return "pcie_poison_vseq"; endfunction
 endclass
+
+class pcie_tl_cpl_timeout_test extends pcie_tl_base_test;
+  `uvm_component_utils(pcie_tl_cpl_timeout_test)
+  function new(string name, uvm_component parent); super.new(name, parent); endfunction
+  virtual function string vseq_name(); return "pcie_cpl_timeout_vseq"; endfunction
+endclass

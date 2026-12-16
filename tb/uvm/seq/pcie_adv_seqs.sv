@@ -1037,3 +1037,262 @@ class pcie_adv_slow_app_dir extends pcie_adv_rc_seq;
     settle(300, 400000);
   endtask
 endclass : pcie_adv_slow_app_dir
+
+// =============================================================================
+// 11. Completion Timeout corner cases (G-02), directed host
+//     1. 32 dropped reads: the 33rd waits for a tag; tags come back only after
+//        the quarantine; then 32 reads are accepted and completed again
+//     2. partial answer -> timeout; the missing completion sent afterwards (in
+//        the quarantine) is an Unexpected Completion, not delivered
+//     3. the final completion is Malformed (CplD above MPS): the timer that the
+//        ingress snoop had stopped resumes and the read still times out
+//     4. 4 KB read: first completion has Byte Count field 0 (= 4096), the last
+//        of 16 completions is lost -> timeout (snoop and parser decode alike)
+//     5. tx_ready held low while the MRd is selected: the timer starts only when
+//        the MRd is transmitted (scoreboard: not earlier than L after the EOP)
+//     6. link down with tags in quarantine and tags still waiting (L = 4096 us):
+//        all 32 tags usable at once afterwards, the flushed reads never time out
+//     7. application stalls (cpl_ready = 0): (a) a final completion waiting in
+//        the RX buffer stops the timer (ingress snoop / ARRIVED); (b) a tag whose
+//        non-final completion is being delivered does not time out until the
+//        delivery ends (cpl_hold), then it does
+//     8. late completion still in the RX buffer when the quarantine ends: the tag
+//        is not reused until the parser has dropped it (DRAIN)
+//     9. final completion without SOP: seen by the ingress snoop, dropped by the
+//        parser as Malformed (no cpl_bad): the tag must still time out
+// =============================================================================
+class pcie_adv_cto_dir extends pcie_adv_rc_seq;
+  `uvm_object_utils(pcie_adv_cto_dir)
+  int unsigned l;              // current timeout limit, cycles
+  bit          rd_done;
+  function new(string name = "pcie_adv_cto_dir"); super.new(name); endfunction
+
+  task set_devctl2(bit [4:0] v);
+    bit [2:0]  sts;
+    bit [31:0] d;
+    cfg_wr(10'd26, {27'h0, v}, sts);
+    cfg_rd(10'd26, d, sts);
+    if (d[4:0] != v) `uvm_error("ADV_CTO", $sformatf("DevCtl2 readback %02h, wrote %02h", d[4:0], v))
+    case (v[3:0])
+      4'b0001: l = 64 * ecfg.cto_tick_cycles;
+      4'b0010: l = 4096 * ecfg.cto_tick_cycles;
+      default: l = 16384 * ecfg.cto_tick_cycles;
+    endcase
+  endtask
+
+  task app_reads(int unsigned n, bit [63:0] base, int unsigned len);
+    rd_done = 0;
+    for (int unsigned i = 0; i < n; i++) app_req(0, base + 64'(i) * 64'h1000, len);
+    rd_done = 1;
+  endtask
+
+  task wait_cto(int unsigned target, int unsigned max_cycles, string what);
+    for (int unsigned n = 0; n < max_cycles; n++) begin
+      if (sb.n_cto >= target) return;
+      clocks(1);
+    end
+    `uvm_error("ADV_CTO", $sformatf("%s: %0d of %0d timeouts within %0d cycles", what, sb.n_cto, target, max_cycles))
+  endtask
+
+  task quarantine_over();
+    clocks(l + l / 4 + 600);
+  endtask
+
+  task wait_since(time t0, int unsigned cycles);
+    while (($time - t0) < time'(cycles) * time'(ecfg.clk_ns)) clocks(1);
+  endtask
+
+  task body();
+    pcie_tlp_item t, r2, tx;
+    int unsigned  n0, rdy;
+    time          tc;
+
+    // ---------------- 1. 32 dropped reads, recovery ----------------
+    set_devctl2(5'b00001);                                   // L = 64 us = 256 cycles
+    n0 = sb.n_cto;
+    fork app_reads(33, 64'h0000_0002_0000_0000, 1); join_none
+    for (int i = 0; i < 32; i++) begin
+      get_dut_req(t);
+      if (t == null) return;                                 // not answered
+    end
+    // the first tag cannot come back earlier than ~2L after its MRd
+    expect_req_stall(200, "32 tags outstanding / quarantined");
+    get_dut_req(t);                                          // 33rd: reused tag (scoreboard checks when)
+    if (t == null) return;
+    complete_rd(t);
+    wait_cto(n0 + 32, 8 * l, "32 dropped reads");
+    while (!rd_done) clocks(1);
+    settle(100);
+    quarantine_over();
+    fork app_reads(32, 64'h0000_0002_1000_0000, 2); join_none
+    for (int i = 0; i < 32; i++) begin
+      get_dut_req(t);
+      if (t == null) return;
+      complete_rd(t);
+    end
+    while (!rd_done) clocks(1);
+    settle(100);
+
+    // ---------------- 2. partial answer, then a late completion ----------------
+    n0 = sb.n_cto;
+    fork app_reads(1, 64'h0000_0002_2000_0000, 64); join_none
+    get_dut_req(t);
+    if (t == null) return;
+    complete_rd(t, 16, 0, 2);                                // 2 of 4 completions of 64 B
+    wait_cto(n0 + 1, 4 * l, "partial read");
+    clocks(l / 4);                                           // inside the quarantine
+    $cast(r2, t.clone());
+    r2.addr = t.addr + 128;                                  // the 3rd completion
+    r2.len  = 32;
+    complete_rd(r2, 16, 0, 1);
+    settle(100);
+    if (sb.n_late_cpl == 0) `uvm_error("ADV_CTO", "late completion was not seen as unexpected")
+    quarantine_over();
+
+    // ---------------- 3. Malformed final completion ----------------
+    n0 = sb.n_cto;
+    fork app_reads(1, 64'h0000_0002_3000_0000, 128); join_none
+    get_dut_req(t);
+    if (t == null) return;
+    send(mk_cpl(t, PCIE_CPL_SC, 128, 512, {t.addr[6:2], 2'b00}, 0, t.addr));   // 512 B > MPS
+    wait_cto(n0 + 1, 4 * l, "malformed final completion");
+    settle(100);
+    quarantine_over();
+
+    // ---------------- 4. 4 KB read, last completion lost ----------------
+    set_devctl2(5'b00010);                                   // L = 4096 us: room for 15 CplD
+    n0 = sb.n_cto;
+    fork app_reads(1, 64'h0000_0002_4000_0000, 1024); join_none
+    get_dut_req(t);
+    if (t == null) return;
+    complete_rd(t, 0, 0, 15);                                // 15 of 16 completions of 256 B
+    wait_cto(n0 + 1, 3 * l, "4 KB read, last completion lost");
+    settle(100);
+    quarantine_over();
+
+    // ---------------- 5. MRd held in TX: timer starts at transmission ----------------
+    set_devctl2(5'b00001);
+    n0 = sb.n_cto;
+    drv.hold_tx(1);
+    clocks(20);
+    fork app_reads(1, 64'h0000_0002_5000_0000, 1); join_none
+    clocks(3 * l);                                           // selected but not transmitted
+    if (sb.n_cto != n0) `uvm_error("ADV_CTO", "timeout before the MRd was transmitted")
+    drv.hold_tx(0);
+    get_dut_req(t);                                          // not answered
+    if (t == null) return;
+    wait_cto(n0 + 1, 4 * l, "held MRd");
+    settle(100);
+    quarantine_over();
+
+    // ---------------- 6. link down with quarantined and waiting tags ----------------
+    set_devctl2(5'b00010);                                   // L = 4096 us: nothing expires by itself
+    n0 = sb.n_cto;
+    fork app_reads(2, 64'h0000_0002_6000_0000, 1); join_none
+    for (int i = 0; i < 2; i++) begin
+      get_dut_req(t);
+      if (t == null) return;
+    end
+    while (!rd_done) clocks(1);
+    wait_cto(n0 + 2, 2 * l, "reads before link down");      // these two tags are quarantined now
+    fork app_reads(2, 64'h0000_0002_6100_0000, 1); join_none
+    for (int i = 0; i < 2; i++) begin                        // transmitted, timer running
+      get_dut_req(t);
+      if (t == null) return;
+    end
+    while (!rd_done) clocks(1);
+    link_bounce(40);
+    fork app_reads(32, 64'h0000_0002_7000_0000, 1); join_none
+    for (int i = 0; i < 32; i++) begin                       // every tag is free again at once
+      get_dut_req(t, 300);
+      if (t == null) return;
+      complete_rd(t);
+    end
+    while (!rd_done) clocks(1);
+    settle(200);
+    clocks(l + l / 2);                                       // flushed reads must never time out
+    if (sb.n_cto != n0 + 2) `uvm_error("ADV_CTO", "timeout reported for a read flushed by link down")
+
+    // ---------------- 7a. final completion waiting in the RX buffer ----------------
+    set_devctl2(5'b00001);
+    rdy = ecfg.req_cfg.cpl_ready_pct;
+    n0  = sb.n_cto;
+    fork app_reads(2, 64'h0000_0002_8000_0000, 16); join_none
+    get_dut_req(t);
+    if (t == null) return;
+    get_dut_req(r2);
+    if (r2 == null) return;
+    while (!rd_done) clocks(1);
+    ecfg.req_cfg.cpl_ready_pct = 0;                          // application stops taking completions
+    clocks(4);
+    complete_rd(t);                                          // being delivered, stalled (cpl_hold)
+    complete_rd(r2);                                         // waits behind it in the RX buffer
+    clocks(3 * l);
+    if (sb.n_cto != n0)
+      `uvm_error("ADV_CTO", "timeout although the final completion was already in the RX buffer")
+    ecfg.req_cfg.cpl_ready_pct = rdy;
+    settle(100);
+
+    // ---------------- 7b. timeout due while a non-final completion is delivered ----------------
+    n0 = sb.n_cto;
+    fork app_reads(1, 64'h0000_0002_9000_0000, 64); join_none
+    get_dut_req(t);
+    if (t == null) return;
+    while (!rd_done) clocks(1);
+    ecfg.req_cfg.cpl_ready_pct = 0;
+    clocks(4);
+    complete_rd(t, 16, 0, 2);                                // 2 of 4; the 1st stalls at the application
+    clocks(3 * l);
+    if (sb.n_cto != n0)
+      `uvm_error("ADV_CTO", "timeout while a completion of the same tag was being delivered")
+    ecfg.req_cfg.cpl_ready_pct = rdy;                        // delivery ends -> timeout now
+    wait_cto(n0 + 1, 2 * l, "after the stalled delivery");
+    settle(100);
+    quarantine_over();
+
+    // ---------------- 8. late completion in the RX buffer at the end of the quarantine ----------------
+    n0 = sb.n_cto;
+    fork app_reads(1, 64'h0000_0002_A000_0000, 1); join_none
+    get_dut_req(tx);                                         // X: lowest free tag, not answered
+    if (tx == null) return;
+    while (!rd_done) clocks(1);
+    wait_cto(n0 + 1, 2 * l, "drain: dropped read");
+    tc = $time;                                              // X quarantined from here, for > L
+    fork app_reads(1, 64'h0000_0002_A100_0000, 16); join_none
+    get_dut_req(t);                                          // Y
+    if (t == null) return;
+    while (!rd_done) clocks(1);
+    ecfg.req_cfg.cpl_ready_pct = 0;
+    clocks(4);
+    complete_rd(t);                                          // parser stalls on Y's completion
+    wait_since(tc, l - 40);
+    complete_rd(tx);                                         // late completion for X, queued behind Y
+    wait_since(tc, l + l / 4 + 120);                         // quarantine of X has ended
+    fork app_reads(1, 64'h0000_0002_A200_0000, 1); join_none
+    get_dut_req(r2);                                         // Z
+    if (r2 == null) return;
+    if (r2.tag == tx.tag)
+      `uvm_error("ADV_CTO", $sformatf("tag %0d reused while its late completion was still in the RX buffer",
+                                      tx.tag))
+    ecfg.req_cfg.cpl_ready_pct = rdy;
+    while (!rd_done) clocks(1);
+    complete_rd(r2);
+    settle(100);
+    quarantine_over();
+
+    // ---------------- 9. final completion without SOP ----------------
+    n0 = sb.n_cto;
+    fork app_reads(1, 64'h0000_0002_B000_0000, 1); join_none
+    get_dut_req(t);
+    if (t == null) return;
+    while (!rd_done) clocks(1);
+    sb.rx_force_malformed++;                                 // the link monitor cannot see the missing SOP
+    drv.no_sop_next = 1;
+    complete_rd(t);
+    wait_cto(n0 + 1, 4 * l, "final completion dropped (no SOP)");
+    settle(100);
+    quarantine_over();
+    `uvm_info("ADV_CTO", $sformatf("completion timeouts: %0d, late completions: %0d, tag reuses checked: %0d",
+                                   sb.n_cto, sb.n_late_cpl, sb.n_tag_reuse), UVM_LOW)
+  endtask
+endclass : pcie_adv_cto_dir

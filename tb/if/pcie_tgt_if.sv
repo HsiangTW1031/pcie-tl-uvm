@@ -29,6 +29,7 @@ interface pcie_tgt_if (input logic clk, input logic rst_n);
   logic        err_ur;
   logic        err_unexp_cpl;
   logic        err_poisoned;
+  logic        err_cpl_timeout;
 
   clocking drv_cb @(posedge clk);
     default input #1step output #1;
@@ -44,7 +45,7 @@ interface pcie_tgt_if (input logic clk, input logic rst_n);
     input wr_valid, wr_ready, wr_addr, wr_data, wr_be;
     input rd_valid, rd_ready, rd_addr, rdata_valid, rdata;
     input cfg_mem_en, cfg_bus_master_en, cfg_completer_id, cfg_mps;
-    input err_malformed, err_ur, err_unexp_cpl, err_poisoned;
+    input err_malformed, err_ur, err_unexp_cpl, err_poisoned, err_cpl_timeout;
   endclocking
 
   modport drv_mp (clocking drv_cb, input clk, input rst_n);

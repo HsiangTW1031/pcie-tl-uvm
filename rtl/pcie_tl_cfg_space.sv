@@ -16,6 +16,8 @@
 //   0x48    Device Status / Device Control              Ctl RW, Sts RW1C
 //   0x4C    Link Capabilities                           RO
 //   0x50    Link Status / Link Control                  RO
+//   0x64    Device Capabilities 2                       RO (Cpl Timeout ranges A, disable supported)
+//   0x68    Device Status 2 / Device Control 2          Ctl[4:0] RW (Cpl Timeout value / disable)
 // =============================================================================
 module pcie_tl_cfg_space #(
   parameter logic [15:0] VENDOR_ID      = 16'h1D0F,
@@ -53,6 +55,7 @@ module pcie_tl_cfg_space #(
   input  logic        ev_rcv_target_abort, // received a CA Completion
   input  logic        ev_poison_req,       // received a poisoned MWr / CfgWr0
   input  logic        ev_poison_cpl,       // received a poisoned CplD for our own read
+  input  logic        ev_cpl_timeout,      // completion timeout of one of our reads
 
   // Decoded outputs
   output logic        mem_en,
@@ -61,6 +64,8 @@ module pcie_tl_cfg_space #(
   output logic [31:0] bar0_mask,           // 1 = address bits inside the BAR
   output logic [2:0]  mps,                 // effective Max_Payload_Size
   output logic [2:0]  mrrs,
+  output logic [3:0]  cto_value,           // Device Control 2: Completion Timeout Value
+  output logic        cto_disable,         // Device Control 2: Completion Timeout Disable
   output logic [15:0] completer_id
 );
 
@@ -69,9 +74,14 @@ module pcie_tl_cfg_space #(
   localparam logic [15:0] DEVCTL_WMASK = 16'h78FF;
   localparam logic [15:0] DEVCTL_RST   = 16'h2810;  // MRRS=512B, RO_en, NS_en
   localparam logic [15:0] DEVSTS_W1C   = 16'h000F;
+  localparam logic [15:0] DEVCTL2_WMASK = 16'h001F;
+  // Device Capabilities 2: [4] Completion Timeout Disable Supported,
+  //                        [3:0] Completion Timeout Ranges Supported = 0001b (Range A)
+  localparam logic [31:0] DEVCAP2      = 32'h0000_0011;
   localparam logic [31:0] BAR0_WMASK   = ~((32'h1 << BAR0_SIZE_LOG2) - 1);
 
   logic [15:0] cmd_q, sts_q, devctl_q, devsts_q;
+  logic [4:0]  devctl2_q;
   logic [31:0] bar0_q;
   logic [7:0]  int_line_q;
   logic [7:0]  bus_q;
@@ -100,11 +110,13 @@ module pcie_tl_cfg_space #(
       int_line_q <= '0;
       devctl_q   <= DEVCTL_RST;
       devsts_q   <= '0;
+      devctl2_q  <= '0;
       bus_q      <= '0;
       dev_q      <= '0;
     end else begin
-      logic [31:0] w_cmdsts, w_dev, w_il;
+      logic [31:0] w_cmdsts, w_dev, w_il, w_dc2;
       w_il     = rw_merge({24'h0, int_line_q}, wr_data, 32'hFF, '0, bemask);
+      w_dc2    = rw_merge({27'h0, devctl2_q}, wr_data, {16'h0, DEVCTL2_WMASK}, '0, bemask);
       w_cmdsts = rw_merge({sts_q, cmd_q}, wr_data, {16'h0, CMD_WMASK}, {STS_W1C, 16'h0}, bemask);
       w_dev    = rw_merge({devsts_q, devctl_q}, wr_data, {16'h0, DEVCTL_WMASK}, {DEVSTS_W1C, 16'h0}, bemask);
 
@@ -114,6 +126,7 @@ module pcie_tl_cfg_space #(
           10'd4:  bar0_q <= rw_merge(bar0_q, wr_data, BAR0_WMASK, '0, bemask);
           10'd15: int_line_q <= w_il[7:0];
           10'd18: begin devctl_q <= w_dev[15:0]; devsts_q <= w_dev[31:16]; end
+          10'd26: devctl2_q <= w_dc2[4:0];
           default: ;
         endcase
       end
@@ -128,6 +141,7 @@ module pcie_tl_cfg_space #(
       end
       if (ev_poison_cpl && cmd_q[6])           // Parity Error Response enabled
         sts_q[8]    <= 1'b1;                   // Master Data Parity Error
+      if (ev_cpl_timeout)      devsts_q[1] <= 1'b1;   // Completion Timeout: non-fatal (no AER)
       if (ev_fatal_detected)   devsts_q[2] <= 1'b1;
       if (ev_ur_detected)      devsts_q[3] <= 1'b1;
 
@@ -156,6 +170,8 @@ module pcie_tl_cfg_space #(
       10'd18: rd_data = {devsts_q, devctl_q};
       10'd19: rd_data = {22'h0, 6'd1, 4'd1};                   // x1, 2.5GT/s
       10'd20: rd_data = {6'h0, 6'd1, 4'd1, 16'h0};
+      10'd25: rd_data = DEVCAP2;
+      10'd26: rd_data = {16'h0, 11'h0, devctl2_q};             // Device Status 2 = 0
       default: rd_data = 32'h0;
     endcase
   end
@@ -166,6 +182,8 @@ module pcie_tl_cfg_space #(
   assign bar0_base     = bar0_q & BAR0_WMASK;
   assign mps           = (devctl_q[7:5] > MPS_SUPPORTED) ? MPS_SUPPORTED : devctl_q[7:5];
   assign mrrs          = devctl_q[14:12];
+  assign cto_value     = devctl2_q[3:0];
+  assign cto_disable   = devctl2_q[4];
   assign completer_id  = {bus_q, dev_q, FUNC_NUM};
 
 endmodule : pcie_tl_cfg_space

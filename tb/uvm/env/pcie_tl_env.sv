@@ -53,6 +53,7 @@ class pcie_tl_env extends uvm_env;
     link_agt.mon.tx_ap.connect(sb.tx_imp);
     req_agt.mon.req_ap.connect(sb.req_imp);
     req_agt.mon.cpl_ap.connect(sb.cpl_imp);
+    req_agt.mon.cto_ap.connect(sb.cto_imp);
     tgt_agt.mon.tgt_ap.connect(sb.tgt_imp);
     tgt_agt.mon.evt_ap.connect(sb.evt_imp);
     if (cfg.has_coverage) begin

@@ -23,6 +23,7 @@
 `uvm_analysis_imp_decl(_cpl)
 `uvm_analysis_imp_decl(_tgt)
 `uvm_analysis_imp_decl(_evt)
+`uvm_analysis_imp_decl(_cto)
 
 // Pending inbound non-posted request
 class pcie_np_exp extends uvm_object;
@@ -46,6 +47,11 @@ class pcie_app_rd extends uvm_object;
   `uvm_object_utils(pcie_app_rd)
   pcie_req_item req;
   int unsigned  got_dw;
+  // completion timeout bookkeeping
+  time          tx_time;        // MRd left the DUT (link monitor, EOP)
+  int unsigned  lim_cyc;        // timeout limit L in cycles when it was sent
+  bit           skip_bounds;    // DevCtl2 changed / disabled while outstanding
+  time          last_dlv;       // last completion delivered to the application
   function new(string name = "pcie_app_rd");
     super.new(name);
   endfunction
@@ -60,6 +66,25 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
   uvm_analysis_imp_cpl #(pcie_cpl_item, pcie_tl_scoreboard) cpl_imp;
   uvm_analysis_imp_tgt #(pcie_tgt_item, pcie_tl_scoreboard) tgt_imp;
   uvm_analysis_imp_evt #(pcie_evt_item, pcie_tl_scoreboard) evt_imp;
+  uvm_analysis_imp_cto #(pcie_cpl_item, pcie_tl_scoreboard) cto_imp;
+
+  // Completion timeout (G-02)
+  int unsigned n_cto, obs_cto_evt, n_late_cpl, n_tag_reuse;
+  protected time         cto_time[bit [4:0]];   // timed-out tags still in quarantine (TB view)
+  protected int unsigned cto_lim[bit [4:0]];    // their L in cycles (0 = unknown, no check)
+
+  covergroup cg_cto with function sample(bit partial, bit [1:0] range, bit skipped);
+    option.per_instance = 1;
+    cp_partial: coverpoint partial { bins none = {0}; bins some = {1}; }
+    cp_range:   coverpoint range   { bins v0000 = {0}; bins v0001 = {1}; bins v0010 = {2}; bins other = {3}; }
+    cp_skip:    coverpoint skipped { bins timed = {0}; bins changed = {1}; }
+    x_part_rng: cross cp_partial, cp_range;
+  endgroup
+  covergroup cg_cto_after with function sample(bit late_cpl, bit reuse);
+    option.per_instance = 1;
+    cp_late:  coverpoint late_cpl { bins late = {1}; }
+    cp_reuse: coverpoint reuse    { bins reused = {1}; }
+  endgroup
 
   pcie_tl_env_cfg cfg;
   pcie_cfg_model  cfgm;
@@ -78,6 +103,11 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
   protected int unsigned  ord_wm;
   // events
   int unsigned exp_malformed, exp_ur, exp_unexp, exp_poisoned;
+  // directed tests: the next N RC->DUT TLPs are corrupted on the wire in a way the
+  // link monitor cannot see (e.g. missing SOP); the DUT must drop them as Malformed
+  int unsigned rx_force_malformed;
+  bit [4:0]    last_cto_tag;      // tag of the latest completion timeout
+  bit [4:0]    last_rd_tag;       // tag of the latest application read
   int unsigned obs_malformed, obs_ur, obs_unexp, obs_poisoned;
   int unsigned exp_poison_cpl;   // poisoned completions accepted for our own reads
   // statistics
@@ -85,6 +115,8 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
 
   function new(string name, uvm_component parent);
     super.new(name, parent);
+    cg_cto       = new();
+    cg_cto_after = new();
   endfunction
 
   function void build_phase(uvm_phase phase);
@@ -95,6 +127,7 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
     cpl_imp = new("cpl_imp", this);
     tgt_imp = new("tgt_imp", this);
     evt_imp = new("evt_imp", this);
+    cto_imp = new("cto_imp", this);
     if (!uvm_config_db #(pcie_tl_env_cfg)::get(this, "", "env_cfg", cfg))
       `uvm_fatal("CFG", "pcie_tl_env_cfg not found")
     cfgm     = pcie_cfg_model::type_id::create("cfgm");
@@ -116,6 +149,11 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
   // RC -> DUT
   // ===========================================================================
   function void write_rx(pcie_tlp_item t);
+    if (rx_force_malformed != 0) begin
+      rx_force_malformed--;
+      exp_malformed++;
+      return;
+    end
     if (t.err != ERR_NONE) begin
       exp_malformed++;
       return;
@@ -134,7 +172,9 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
       TLP_MRDLK, TLP_IORD, TLP_IOWR, TLP_CFGRD1, TLP_CFGWR1:
                   predict_np(t, 1);
       TLP_MSG, TLP_MSGD: ;                                // silently discarded
-      TLP_CPL, TLP_CPLD: predict_app_cpl(t);
+      TLP_CPL, TLP_CPLD:
+        if (t.kind == TLP_CPLD && t.len > cfgm.mps_dw()) exp_malformed++;   // CplD above MPS
+        else predict_app_cpl(t);
       default: ;
     endcase
   endfunction
@@ -195,6 +235,10 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
     pcie_cpl_item c;
     bit [4:0]     tag = t.tag[4:0];
     if (t.tag[7:5] != 0 || !app_rd.exists(tag) || t.req_id != cfgm.completer_id()) begin
+      if (t.tag[7:5] == 0 && cto_time.exists(tag)) begin
+        n_late_cpl++;                       // completion after the timeout, in quarantine
+        cg_cto_after.sample(1, 0);
+      end
       exp_unexp++;
       return;
     end
@@ -271,7 +315,17 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
       TLP_CFGWR0: begin
         chk(t.kind == TLP_CPL && t.status == PCIE_CPL_SC, id, {"CfgWr: expected Cpl SC: ", t.convert2string()});
         chk(t.byte_count == 4, id, "CfgWr: byte count");
-        cfgm.write(r.cfg_reg, r.payload[0], r.first_be);
+        begin
+          bit [3:0] old_val = cfgm.devctl2[3:0];
+          cfgm.write(r.cfg_reg, r.payload[0], r.first_be);
+          if (r.cfg_reg == 10'd26) begin  // Device Control 2
+            // the disable bit only stops new timeouts; a new timeout value makes the
+            // timing of outstanding reads and running quarantines implementation specific
+            foreach (app_rd[tg]) app_rd[tg].skip_bounds = 1;
+            if (cfgm.devctl2[3:0] != old_val)
+              foreach (cto_lim[tg]) cto_lim[tg] = 0;
+          end
+        end
         // Bus/Device numbers are captured from every CfgWr0; this completion
         // itself still carries the previous Completer ID.
         cfgm.bus = r.bus;
@@ -356,7 +410,10 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
     chk(ord_wm >= r.seq_no, "SB_ORDER",
         $sformatf("MRd (seq %0d) passed an earlier posted write (seq %0d)", r.seq_no, ord_wm));
     a = pcie_app_rd::type_id::create("app_rd");
-    a.req = r;
+    a.req         = r;
+    a.tx_time     = $time;
+    a.lim_cyc     = cfgm.cto_limit_us() * cfg.cto_tick_cycles;
+    a.skip_bounds = cfgm.cto_disabled();
     app_rd[t.tag[4:0]] = a;
     app_np.delete(t.tag[4:0]);
   endfunction
@@ -370,8 +427,21 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
     end else begin
       if (app_np.exists(r.tag) || app_rd.exists(r.tag))
         `uvm_error("SB_REQ", $sformatf("DUT re-assigned tag %0d while outstanding", r.tag))
+      if (cto_time.exists(r.tag)) begin
+        // a timed-out tag must stay quarantined for at least L (G-02)
+        longint unsigned since = ($time - cto_time[r.tag]) / cfg.clk_ns;
+        if (cto_lim[r.tag] != 0)
+          chk(since + 2 >= cto_lim[r.tag], "SB_CTO",
+              $sformatf("timed-out tag %0d reused after %0d cycles, quarantine is %0d cycles",
+                        r.tag, since, cto_lim[r.tag]));
+        n_tag_reuse++;
+        cg_cto_after.sample(0, 1);
+        cto_time.delete(r.tag);
+        cto_lim.delete(r.tag);
+      end
       app_np[r.tag] = r;
       ord_np[r.seq_no] = 1;
+      last_rd_tag = r.tag;
     end
   endfunction
 
@@ -394,6 +464,7 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
       if (i < c.data.size())
         chk(c.data[i] == e.data[i], id, $sformatf("data DW%0d %08h expected %08h", i, c.data[i], e.data[i]));
     if (app_rd.exists(c.tag)) begin
+      app_rd[c.tag].last_dlv = $time;
       app_rd[c.tag].got_dw += c.data.size();
       if (c.last) begin
         if (c.status == PCIE_CPL_SC)
@@ -426,8 +497,63 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
       EV_UR:        obs_ur++;
       EV_UNEXP_CPL: obs_unexp++;
       EV_POISONED:  obs_poisoned++;
+      EV_CPL_TIMEOUT: obs_cto_evt++;
       default: ;
     endcase
+  endfunction
+
+  // ===========================================================================
+  // Completion Timeout (G-02)
+  // ===========================================================================
+  function void write_cto(pcie_cpl_item c);
+    pcie_app_rd  a;
+    bit [4:0]    tag = c.tag;
+    string       id  = "SB_CTO";
+    n_cto++;
+    last_cto_tag = tag;
+    if (!app_rd.exists(tag)) begin
+      `uvm_error(id, $sformatf("completion timeout for tag %0d, which has no transmitted read outstanding", tag))
+      return;
+    end
+    a = app_rd[tag];
+    // false timeout: the final completion was already received on the link
+    if (app_cpl_exp.exists(tag))
+      foreach (app_cpl_exp[tag][i])
+        chk(!app_cpl_exp[tag][i].last, id,
+            $sformatf("tag %0d timed out although its final completion was received", tag));
+    // timing: (L, 1.25L] after transmission, + scan latency; skipped when DevCtl2 changed
+    if (!a.skip_bounds) begin
+      longint unsigned el = ($time - a.tx_time) / cfg.clk_ns;
+      longint unsigned hi = a.lim_cyc + a.lim_cyc / 4 + 32 + 4;
+      chk(el + 2 >= a.lim_cyc, id,
+          $sformatf("tag %0d timed out after %0d cycles, limit is %0d cycles (too early)", tag, el, a.lim_cyc));
+      // a completion delivered near the end can legally hold the timeout back
+      if (!(a.last_dlv != 0 && (($time - a.last_dlv) / cfg.clk_ns) <= a.lim_cyc / 4 + 64))
+        chk(el <= hi, id,
+            $sformatf("tag %0d timed out after %0d cycles, expected at most %0d (too late)", tag, el, hi));
+    end
+    cg_cto.sample(a.got_dw != 0,
+                  (cfgm.devctl2[3:0] == 4'b0000) ? 2'd0 : (cfgm.devctl2[3:0] == 4'b0001) ? 2'd1 :
+                  (cfgm.devctl2[3:0] == 4'b0010) ? 2'd2 : 2'd3,
+                  a.skip_bounds);
+    // completions seen on the link but not yet delivered: the DUT now drops them
+    // as Unexpected (the tag is no longer outstanding)
+    if (app_cpl_exp.exists(tag)) begin
+      foreach (app_cpl_exp[tag][i]) begin
+        exp_unexp++;
+        if (app_cpl_exp[tag][i].poisoned) begin
+          exp_poisoned--;
+          exp_poison_cpl--;
+        end
+      end
+      app_cpl_exp.delete(tag);
+    end
+    `uvm_info(id, $sformatf("tag %0d timed out (%0d DW delivered before)", tag, a.got_dw), UVM_MEDIUM)
+    app_rd.delete(tag);
+    // quarantine is measured from the timeout with the limit in force now (even
+    // if the timing of the timeout itself could not be checked)
+    cto_time[tag] = $time;
+    cto_lim[tag]  = cfgm.cto_limit_us() * cfg.cto_tick_cycles;
   endfunction
 
   // ===========================================================================
@@ -456,6 +582,7 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
     chk(obs_ur == exp_ur,               "SB_EVT", $sformatf("UR events %0d expected %0d", obs_ur, exp_ur));
     chk(obs_unexp == exp_unexp,         "SB_EVT", $sformatf("unexpected-completion events %0d expected %0d", obs_unexp, exp_unexp));
     chk(obs_poisoned == exp_poisoned,   "SB_EVT", $sformatf("poisoned-TLP events %0d expected %0d", obs_poisoned, exp_poisoned));
+    chk(obs_cto_evt == n_cto,           "SB_EVT", $sformatf("err_cpl_timeout events %0d, cto_valid pulses %0d", obs_cto_evt, n_cto));
   endfunction
 
   function void report_phase(uvm_phase phase);
@@ -466,9 +593,11 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
                                "\n DUT MWr / MRd           : %0d / %0d",
                                "\n application completions : %0d",
                                "\n malformed / UR / unexp / poisoned : %0d / %0d / %0d / %0d",
+                               "\n cpl timeouts / late cpl / tag reuse : %0d / %0d / %0d",
                                "\n--------------------------------------------"},
                               n_checks, n_tgt_wr, n_rc_cpl, n_app_p, n_app_np, n_app_cpl,
-                              obs_malformed, obs_ur, obs_unexp, obs_poisoned), UVM_LOW)
+                              obs_malformed, obs_ur, obs_unexp, obs_poisoned,
+                              n_cto, n_late_cpl, n_tag_reuse), UVM_LOW)
   endfunction
 
 endclass : pcie_tl_scoreboard

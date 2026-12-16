@@ -88,6 +88,8 @@ class pcie_req_monitor extends uvm_monitor;
 
   uvm_analysis_port #(pcie_req_item) req_ap;   // MRd at accept, MWr when data complete
   uvm_analysis_port #(pcie_cpl_item) cpl_ap;   // one item per completion TLP
+  uvm_analysis_port #(pcie_cpl_item) cto_ap;   // Completion Timeout pulses (timeout = 1)
+  int unsigned n_cto;
 
   protected int unsigned  seq_cnt;
   protected pcie_req_item wr_wait_q[$];        // MWr waiting for their payload
@@ -102,6 +104,7 @@ class pcie_req_monitor extends uvm_monitor;
     super.build_phase(phase);
     req_ap = new("req_ap", this);
     cpl_ap = new("cpl_ap", this);
+    cto_ap = new("cto_ap", this);
   endfunction
 
   task run_phase(uvm_phase phase);
@@ -177,11 +180,22 @@ class pcie_req_monitor extends uvm_monitor;
           c = null;
         end
       end
+
+      // ---- completion timeout (published after a completion of the same cycle) ----
+      if (vif.mon_cb.cto_valid === 1'b1) begin
+        pcie_cpl_item t = pcie_cpl_item::type_id::create("app_cto");
+        t.tag     = vif.mon_cb.cto_tag;
+        t.timeout = 1;
+        n_cto++;
+        `uvm_info("REQ_MON", t.convert2string(), UVM_MEDIUM)
+        cto_ap.write(t);
+      end
     end
   endtask
 
   function void report_phase(uvm_phase phase);
-    `uvm_info("REQ_MON", $sformatf("app requests: %0d   app completions: %0d", n_req, n_cpl), UVM_LOW)
+    `uvm_info("REQ_MON", $sformatf("app requests: %0d   app completions: %0d   completion timeouts: %0d",
+                                   n_req, n_cpl, n_cto), UVM_LOW)
   endfunction
 
 endclass : pcie_req_monitor

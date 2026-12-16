@@ -11,6 +11,7 @@ class pcie_cfg_model extends uvm_object;
   bit [31:0] bar0;
   bit [7:0]  int_line;
   bit [15:0] devctl;
+  bit [4:0]  devctl2;      // Completion Timeout disable / value
   bit [7:0]  bus;
   bit [4:0]  dev;
 
@@ -27,6 +28,7 @@ class pcie_cfg_model extends uvm_object;
     bar0     = '0;
     int_line = '0;
     devctl   = DEVCTL_RST;
+    devctl2  = '0;
     bus      = '0;
     dev      = '0;
   endfunction
@@ -55,6 +57,18 @@ class pcie_cfg_model extends uvm_object;
     return (devctl[7:5] > cfg.mps_supported) ? cfg.mps_supported : devctl[7:5];
   endfunction
 
+  // Completion Timeout limit L in microseconds (pcie_tl_requester encoding)
+  function int unsigned cto_limit_us();
+    case (devctl2[3:0])
+      4'b0001: return 64;
+      4'b0010: return 4096;
+      default: return 16384;
+    endcase
+  endfunction
+  function bit cto_disabled();
+    return devctl2[4];
+  endfunction
+
   function int unsigned mps_dw();
     return pcie_tl_util::mps_to_dw(mps());
   endfunction
@@ -75,6 +89,8 @@ class pcie_cfg_model extends uvm_object;
       10'd18: begin val = {16'h0, devctl}; mask = 32'h0000_FFFF; end
       10'd19: val = 32'h0000_0011;
       10'd20: val = 32'h0011_0000;
+      10'd25: val = 32'h0000_0011;                                    // DevCap2: CTO range A, disable
+      10'd26: val = {27'h0, devctl2};
       default: val = 32'h0;
     endcase
   endfunction
@@ -86,6 +102,7 @@ class pcie_cfg_model extends uvm_object;
       10'd4:  bar0   = (bar0   & ~(bar_wmask()  & bm))       | (data       & bar_wmask()  & bm);
       10'd15: int_line = (int_line & ~bm[7:0]) | (data[7:0] & bm[7:0]);
       10'd18: devctl = (devctl & ~(DEVCTL_WMASK & bm[15:0])) | (data[15:0] & DEVCTL_WMASK & bm[15:0]);
+      10'd26: devctl2 = (devctl2 & ~bm[4:0]) | (data[4:0] & bm[4:0]);
       default: ;
     endcase
   endfunction
