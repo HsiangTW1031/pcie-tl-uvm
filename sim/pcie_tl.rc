@@ -1,14 +1,20 @@
 Magic 271485
 Revision Verdi_O-2018.09
 
-; pcie_tl.rc - nWave signal groups for the PCIe TL UVM testbench
-; Use: make verdi TEST=<test> SEED=<seed>   (or nWave: File > Restore Signal)
+; pcie_tl.rc - nWave signal groups for the PCIe TL UVM testbench (template)
+; make verdi TEST=<test> SEED=<seed> fills in the full path of the
+; fsdb and loads the result (verdi_signals.rc). To load it by hand, open the
+; fsdb in nWave, then File > Restore Signal > verdi_signals.rc
 ; Buses are shown in hex. TLP DW0 on the sop beat: [31:29] Fmt [28:24] Type [9:0] Length
 
+; signal spacing:
 signalSpacing 5
-windowTimeUnit 1ns
+
+; toolbar current search type
+curSTATUS ByChange
 
 addGroup "Clock / link"
+activeDirFile "" "@FSDB@"
 addSignal -h 15 /tb_top/clk
 addSignal -h 15 /tb_top/rst_n
 addSignal -h 15 /tb_top/link_if/link_up
@@ -92,3 +98,6 @@ addSignal -h 15 /tb_top/tgt_if/cfg_mem_en
 addSignal -h 15 /tb_top/tgt_if/cfg_bus_master_en
 addSignal -h 15 -UNSIGNED -HEX /tb_top/tgt_if/cfg_completer_id[15:0]
 addSignal -h 15 -UNSIGNED -HEX /tb_top/tgt_if/cfg_mps[2:0]
+
+; active file of getSignalForm
+activeDirFile "" "@FSDB@"

@@ -18,6 +18,8 @@ VERB    ?= UVM_LOW
 WAVES   ?= 0
 COV     ?= 1
 UVM_VER ?= uvm-1.2
+# make verdi FSDB=<file> opens a different fsdb (default <test>_<seed>.fsdb)
+FSDB    ?= $(TEST)_$(SEED).fsdb
 
 TESTS := pcie_tl_enum_test pcie_tl_rc_mem_test pcie_tl_app_dma_test \
          pcie_tl_mixed_test pcie_tl_mps128_test pcie_tl_fc_stress_test \
@@ -74,7 +76,9 @@ cov:
 	@echo "open urgReport/dashboard.html"
 
 verdi:
-	verdi -dbdir simv.daidir -ssf $(TEST)_$(SEED).fsdb -sswr pcie_tl.rc &
+	@test -f $(FSDB) || { echo "no $(FSDB): make comp WAVES=1, then make run TEST=$(TEST) SEED=$(SEED)"; exit 1; }
+	sed 's#@FSDB@#$(CURDIR)/$(FSDB)#g' pcie_tl.rc > verdi_signals.rc
+	verdi -dbdir simv.daidir -ssf $(FSDB) -sswr verdi_signals.rc &
 
 # Directed smoke test without UVM (also runs on Verilator: make -f Makefile.verilator)
 smoke:
@@ -82,6 +86,6 @@ smoke:
 	./simv_smoke -l smoke.log
 
 clean:
-	rm -rf simv* csrc *.daidir *.log *.key *.vpd *.fsdb *.vcd ucli.key vc_hdrs.h cov.vdb urgReport verdiLog novas* obj_*
+	rm -rf simv* verdi_signals.rc csrc *.daidir *.log *.key *.vpd *.fsdb *.vcd ucli.key vc_hdrs.h cov.vdb urgReport verdiLog novas* obj_*
 
 .PHONY: comp run regress cov verdi smoke clean
