@@ -7,6 +7,7 @@
 #   make verdi TEST=.. SEED=..        open Verdi on <test>_<seed>.fsdb with the
 #                                     signal groups of pcie_tl.rc (WAVES=1 builds)
 #   Waveforms: make comp WAVES=1 COV=0, then make run TEST=.. SEED=..
+#              (make run follows the WAVES / COV of the last make comp)
 #              writes <test>_<seed>.fsdb (one file per test and seed)
 # =============================================================================
 TEST    ?= pcie_tl_mixed_test
@@ -35,15 +36,26 @@ VCS_OPTS := -full64 -sverilog -ntb_opts $(UVM_VER) -timescale=1ns/1ps \
             -top tb_top -l comp.log
 ifeq ($(COV),1)
 VCS_OPTS += -cm line+cond+fsm+tgl+branch+assert -cm_dir cov.vdb
-SIM_COV  := -cm line+cond+fsm+tgl+branch+assert -cm_dir cov.vdb -cm_name $(TEST)_$(SEED)
 endif
 ifeq ($(WAVES),1)
 VCS_OPTS += +define+DUMP_FSDB
+endif
+
+# make comp records the COV / WAVES it was built with in simv_opts.mk, and
+# make run follows them: WAVES=1 / COV=0 only need to be given to make comp.
+-include simv_opts.mk
+RUN_COV   := $(if $(SIMV_COV),$(SIMV_COV),$(COV))
+RUN_WAVES := $(if $(SIMV_WAVES),$(SIMV_WAVES),$(WAVES))
+ifeq ($(RUN_COV),1)
+SIM_COV  := -cm line+cond+fsm+tgl+branch+assert -cm_dir cov.vdb -cm_name $(TEST)_$(SEED)
+endif
+ifeq ($(RUN_WAVES),1)
 SIM_WAVE := +WAVE_FILE=$(TEST)_$(SEED).fsdb
 endif
 
 comp:
 	vcs $(VCS_OPTS) -f rtl.f -f tb.f -o simv
+	@printf 'SIMV_COV   := $(COV)\nSIMV_WAVES := $(WAVES)\n' > simv_opts.mk
 
 run:
 	./simv +UVM_TESTNAME=$(TEST) +ntb_random_seed=$(SEED) +UVM_VERBOSITY=$(VERB) \

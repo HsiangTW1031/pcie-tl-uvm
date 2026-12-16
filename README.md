@@ -56,6 +56,7 @@ make run TEST=pcie_tl_rc_mem_test SEED=1           # 產生 pcie_tl_rc_mem_test_
 make verdi TEST=pcie_tl_rc_mem_test SEED=1         # 開 Verdi，載入 sim/pcie_tl.rc 的訊號群組
 ```
 
+- `WAVES` / `COV` 只要在 `make comp` 指定；`make comp` 會把設定記在 `sim/simv_opts.mk`，之後的 `make run` 自動照用。
 - 每支 test、每個 seed 各自一個 `<test>_<seed>.fsdb`，不會互相覆蓋；`make regress WAVES=1` 每支 test 都會產生 fsdb。
 - `sim/pcie_tl.rc` 的群組：link、RC→DUT (rx TLP)、DUT→RC (tx TLP)、flow-control credits、應用端 requester (request / completion / timeout)、target (BAR0)、錯誤與設定。也可以在 nWave 用 File > Restore Signal 手動載入。
 - TLP 在 `sop` 那一拍的 `rx_data` / `tx_data` 是 DW0：`[31:29]` Fmt、`[28:24]` Type、`[9:0]` Length。
