@@ -1,0 +1,53 @@
+# =============================================================================
+# Verilator flow (open-source alternative to VCS)
+#   make -f Makefile.verilator smoke                    directed test, no UVM
+#   make -f Makefile.verilator uvm UVM_HOME=<uvm-core>/src
+#   make -f Makefile.verilator uvm_run TEST=pcie_tl_mixed_test SEED=3
+#   make -f Makefile.verilator uvm_regress
+# UVM needs Verilator >= 5.03x built with a constraint solver (z3).
+# =============================================================================
+VERILATOR ?= verilator
+UVM_HOME  ?= $(HOME)/uvm-core/src
+TEST      ?= pcie_tl_mixed_test
+SEED      ?= 1
+
+TESTS := pcie_tl_enum_test pcie_tl_rc_mem_test pcie_tl_app_dma_test \
+         pcie_tl_mixed_test pcie_tl_mps128_test pcie_tl_fc_stress_test \
+         pcie_tl_ur_test pcie_tl_err_test pcie_tl_app_ur_test
+
+# Stage 3 advanced tests (docs/review.md section 7)
+TESTS += pcie_adv_tag_test pcie_adv_fc_wrap_test pcie_adv_b2b_test pcie_adv_bar_len_test \
+         pcie_adv_cpl_status_test pcie_adv_cov_closure_test pcie_adv_link_flap_test
+# Link-down / slow-application regressions for the R-01, R-02 (G-14), R-03 (G-09), T-01 fixes
+TESTS += pcie_adv_link_mwr_drop_test pcie_adv_link_fast_flap_test pcie_adv_slow_app_test \
+         pcie_adv_link_raw_test
+
+COMMON := --binary --timing -j 4 --build-jobs 4 -Wno-fatal --timescale 1ns/1ps
+
+smoke:
+	$(VERILATOR) $(COMMON) -Wno-WIDTH -Wno-lint -Wno-style \
+	  --top-module tb_smoke -Mdir obj_smoke -f rtl.f ../tb/smoke/tb_smoke.sv
+	./obj_smoke/Vtb_smoke +verilator+seed+$(SEED)
+
+uvm:
+	$(VERILATOR) $(COMMON) -Wno-lint -Wno-style -Wno-SYMRSVDWORD -Wno-IGNOREDRETURN \
+	  -Wno-CONSTRAINTIGN -Wno-ZERODLY -Wno-TIMESCALEMOD -Wno-REALCVT \
+	  +define+UVM_NO_DPI +define+UVM_REPORT_DISABLE_FILE_LINE \
+	  +incdir+$(UVM_HOME) $(UVM_HOME)/uvm_pkg.sv -f rtl.f -f tb.f \
+	  --top-module tb_top -Mdir obj_uvm -o Vtb_uvm
+
+uvm_run:
+	./obj_uvm/Vtb_uvm +UVM_TESTNAME=$(TEST) +verilator+seed+$(SEED) | tee $(TEST)_$(SEED).log
+
+uvm_regress:
+	@rm -f regress_vl.log
+	@for t in $(TESTS); do \
+	  ./obj_uvm/Vtb_uvm +UVM_TESTNAME=$$t +verilator+seed+$(SEED) > $${t}_$(SEED).log 2>&1; \
+	  r=$$(grep -h -E "TEST (PASSED|FAILED)" $${t}_$(SEED).log || echo "NO RESULT"); \
+	  echo "$$t seed=$(SEED) : $$r" | tee -a regress_vl.log; \
+	done
+
+clean:
+	rm -rf obj_smoke obj_uvm *.log
+
+.PHONY: smoke uvm uvm_run uvm_regress clean

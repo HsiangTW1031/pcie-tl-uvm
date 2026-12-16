@@ -1,0 +1,17 @@
+# simulation outputs
+sim/obj_*/
+sim/*.log
+sim/simv*
+sim/csrc/
+sim/*.daidir/
+sim/cov.vdb/
+sim/urgReport/
+sim/verdiLog/
+sim/novas*
+sim/ucli.key
+sim/vc_hdrs.h
+*.fsdb
+*.vcd
+*.vpd
+sim/r[0-9]*/
+sim/regress*/
