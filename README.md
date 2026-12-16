@@ -34,7 +34,7 @@ tb/uvm/              UVM 環境（package: pcie_tl_uvm_pkg）
 tb/smoke/            不需 UVM 的 directed smoke test
 tb/tb_top.sv         UVM testbench top
 sim/                 Makefile（VCS）、Makefile.verilator、filelists
-docs/                架構設計書 (architecture.md)、Testplan、Code review (review.md)、學習指南 (learning_guide.md)
+docs/                架構設計書 (architecture.md)、Testplan、Code review (review.md)、學習指南 (learning_guide.md)、Stage 2 AXI bridge 設計 (stage2_axi_bridge.md)
 ```
 
 ## 在 VCS 上執行
