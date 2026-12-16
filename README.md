@@ -1,1 +1,105 @@
 # pcie-tl-uvm
+
+PCIe **Transaction Layer** IP（Endpoint、單一 Function、VC0、32-bit datapath）以及完整的 **UVM 驗證環境**。
+目標模擬器為 Synopsys VCS（UVM 1.2），同時也能在開源 Verilator 5.0xx 上編譯、執行。
+
+> 本專案是學習／研究用途的 IP，不是經過認證的 PCIe 控制器。規格範圍與已知差異請見 `docs/architecture.md`。
+
+## 功能
+
+| 方向 | 功能 |
+|---|---|
+| Inbound (RC → EP) | MWr → BAR0 寫入、MRd → CplD（依 MPS 切割，Byte Count / Lower Address 正確）、CfgRd0 / CfgWr0、IO / MRdLk / Cfg1 / Function≠0 → Cpl UR、Message 丟棄 |
+| Outbound (App → RC) | MWr / MRd（32/64-bit 位址自動選 3DW/4DW header）、32 個 Tag、Completion 依 Tag 回傳給 App |
+| Flow Control | 依對端 credit 限制發送（mod 2^N 比較）、RX 宣告 credit 並在消化後歸還、Completion buffer 預留（EP 對 Completion 宣告 infinite credit） |
+| Ordering | 較早的 Posted 不被 NP / Cpl 超車；Cpl 只等比它早的 Posted（不會被後續 MWr 餓死）且優先於 NP，任一方受 FC 阻塞時另一方可通行 |
+| Link down | 清空所有佇列；被清掉的 MWr header / payload 自動配對丟棄；在途的 target 讀回資料丟棄，不污染新的 Completion |
+| Completion Timeout | DevCap2 / DevCtl2（Range A + 預設值、可關閉）；逾時以 `cto_valid` / `cto_tag` 通知 App，Tag 隔離後才重用 |
+| 錯誤處理 | Store-and-forward RX，長度與 header 不符即判 Malformed 並整包丟棄，不產生副作用；UR、Unexpected Completion；Poisoned TLP（EP=1 的 MWr 丟棄、CfgWr0 回 UR、CplD 以 `cpl_poisoned` 標示）；Status / Device Status 錯誤位元 |
+| Config Space | Type 0 header、BAR0（預設 4KB）、PCI Express Capability（MPS / MRRS） |
+
+## 目錄
+
+```
+rtl/                 RTL（pcie_tl_top 為頂層）
+tb/if/               SystemVerilog interfaces（含 SVA protocol assertions）
+tb/uvm/              UVM 環境（package: pcie_tl_uvm_pkg）
+  common/            TLP / App transaction、config objects、memory model
+  link_agent/        RC / Data Link Layer 模型（driver 遵守 credit、提供 UpdateFC）
+  req_agent/         App requester agent
+  tgt_agent/         BAR0 target memory agent（reactive）
+  env/               scoreboard、config space reference model、coverage、env
+  seq/               RC / App / virtual sequences
+  test/              tests
+tb/smoke/            不需 UVM 的 directed smoke test
+tb/tb_top.sv         UVM testbench top
+sim/                 Makefile（VCS）、Makefile.verilator、filelists
+docs/                架構設計書 (architecture.md)、Testplan、Code review (review.md)
+```
+
+## 在 VCS 上執行
+
+```bash
+cd sim
+make comp                              # 編譯（-ntb_opts uvm-1.2）
+make run TEST=pcie_tl_mixed_test       # 跑單一 test，SEED 預設隨機
+make run TEST=pcie_tl_err_test SEED=1 VERB=UVM_MEDIUM WAVES=1
+make regress                           # 全部 tests，結果寫入 regress.log
+make cov                               # URG coverage 報告
+```
+
+## Tests
+
+| Test | 內容 |
+|---|---|
+| `pcie_tl_enum_test` | Enumeration：讀 ID、BAR sizing / 指派、MPS 設定、全部 config 暫存器讀寫 |
+| `pcie_tl_rc_mem_test` | RC 對 BAR0 的隨機 MWr / MRd（部分 BE、split completion、pipelined reads） |
+| `pcie_tl_app_dma_test` | App 對 host 的 MWr / MRd（32/64-bit、host 端以 RCB 切割並亂序回 completion） |
+| `pcie_tl_mixed_test` | 雙向同時進行 |
+| `pcie_tl_mps128_test` | MPS = 128B 下的雙向流量 |
+| `pcie_tl_fc_stress_test` | 極少的對端 credit、緩慢 UpdateFC、各介面大量 back-pressure |
+| `pcie_tl_ur_test` | 各類 Unsupported Request、Memory Space Disable |
+| `pcie_tl_err_test` | Malformed TLP（超過 MPS、payload 長度不符、MRd 帶 data、保留 Type）、Unexpected Completion，之後確認仍正常運作 |
+| `pcie_tl_app_ur_test` | Host 回 UR completion 給 App 的讀取 |
+| `pcie_tl_poison_test` | Poisoned TLP：EP=1 的 MWr / CfgWr0 / CplD，Parity Error Response 關閉與開啟兩階段，檢查並清除 Status / Device Status 錯誤位元 |
+| `pcie_tl_cpl_timeout_test` | Completion Timeout：Host 隨機不回 / 只回部分 / 晚回，Completion Timeout Disable，DevCtl2 四種設定值；檢查逾時時間窗、隔離期、遲到的 Completion |
+| `pcie_adv_tag_test` | 32 個 Tag 用盡、Completion buffer 預留量上限、Bus Master Enable |
+| `pcie_adv_fc_wrap_test` | 每一個 credit 計數器都至少回繞一次 |
+| `pcie_adv_b2b_test` | 零間隔連續 TLP，每種 TLP 都帶 TD=1 |
+| `pcie_adv_bar_len_test` | BAR0 邊界、雙向 Length = 1024 |
+| `pcie_adv_cpl_status_test` | UR / CA / CRS Completion、RW1C 狀態位元 |
+| `pcie_adv_cov_closure_test` | 補齊 coverage 缺口的定向流量 |
+| `pcie_adv_link_flap_test` | 流量中多次 link down / up |
+| `pcie_adv_link_raw_test` | 同上，且 DUT 送出中的 TLP 可被 link down 截斷 |
+| `pcie_adv_link_mwr_drop_test` | App MWr payload 中途 link down（R-01） |
+| `pcie_adv_link_fast_flap_test` | Completer 讀 target 時極短的 link down（R-02） |
+| `pcie_adv_slow_app_test` | 1024-DW 讀取 + 很慢的 App，`rx_ready` 不得掉下（R-03） |
+| `pcie_adv_cto_test` | Completion Timeout 邊界：32 Tag 全部逾時後恢復、Malformed 最後一筆、4 KB 讀取遺失最後一筆、tx_ready 卡住時的起算點、link down、應用端停止接收、DRAIN、最後一筆缺 SOP |
+
+Plusargs：`+NUM_RC_TXN=<n>`、`+NUM_APP_TXN=<n>`、`+TIMEOUT_US=<n>`（模擬時間 watchdog，預設 5000 us；DUT deadlock 時以 UVM_FATAL 結束並印出 TEST FAILED）。
+
+## 在 Verilator 上執行（無商用工具時）
+
+需要 Verilator ≥ 5.03x（含 z3 constraint solver）與 [accellera uvm-core](https://github.com/accellera-official/uvm-core)。
+
+```bash
+cd sim
+make -f Makefile.verilator smoke                      # directed smoke test
+make -f Makefile.verilator uvm UVM_HOME=<uvm-core>/src
+make -f Makefile.verilator uvm_run TEST=pcie_tl_mixed_test
+```
+
+## 驗證架構
+
+```
+                +-------------------- pcie_tl_env --------------------+
+   vseqr ------>|  link_agt (RC/DLL)      req_agt (App)    tgt_agt     |
+                |   drv: TLP + credits     drv: MWr/MRd     drv: BAR0   |
+                |   mon: rx_ap / tx_ap     mon: req/cpl     mon: wr/evt |
+                |        |                      |               |       |
+                |        +------> scoreboard <--+---------------+       |
+                |                 (cfg model, BAR shadow, ordering,     |
+                |                  byte count / split / data checks)    |
+                |        +------> coverage                              |
+                +-------------------------------------------------------+
+```
