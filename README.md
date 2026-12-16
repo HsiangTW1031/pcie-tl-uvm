@@ -34,7 +34,7 @@ tb/uvm/              UVM 環境（package: pcie_tl_uvm_pkg）
 tb/smoke/            不需 UVM 的 directed smoke test
 tb/tb_top.sv         UVM testbench top
 sim/                 Makefile（VCS）、Makefile.verilator、filelists
-docs/                架構設計書 (architecture.md)、Testplan、Code review (review.md)
+docs/                架構設計書 (architecture.md)、Testplan、Code review (review.md)、學習指南 (learning_guide.md)
 ```
 
 ## 在 VCS 上執行
@@ -61,6 +61,7 @@ make verdi FSDB=waves.fsdb                         # 開其他 fsdb
 - 每支 test、每個 seed 各自一個 `<test>_<seed>.fsdb`，不會互相覆蓋；`make regress WAVES=1` 每支 test 都會產生 fsdb。
 - `sim/pcie_tl.rc` 的群組：link、RC→DUT (rx TLP)、DUT→RC (tx TLP)、flow-control credits、應用端 requester (request / completion / timeout)、target (BAR0)、錯誤與設定。`make verdi` 會把 fsdb 的完整路徑填進範本，產生 `verdi_signals.rc` 再載入；要手動載入時，先在 nWave 開 fsdb，再用 File > Restore Signal 選 `verdi_signals.rc`。
 - TLP 在 `sop` 那一拍的 `rx_data` / `tx_data` 是 DW0：`[31:29]` Fmt、`[28:24]` Type、`[9:0]` Length。
+- 想從波形學 PCIe protocol：見 [`docs/learning_guide.md`](docs/learning_guide.md)，7 課從 Configuration 到 Completion Timeout，每課都有真實 TLP 的逐 bit 解碼與練習。
 
 ## Tests
 
