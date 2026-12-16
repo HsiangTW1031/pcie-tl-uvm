@@ -23,7 +23,7 @@
 | T-01 | **已修正** | `pcie_req_if` / `pcie_tgt_if` 新增 `link_up` (由 `tb_top` 接)，stability SVA 加 `disable iff (!rst_n \|\| !link_up)`；`pcie_link_if.tx_in_pkt` 在 link down 時清除 | `pcie_adv_link_raw_test` 不需 `+verilator+noassert` 即通過 |
 | T-05 | **部分修正** | Base test 加模擬時間 watchdog (`+TIMEOUT_US`，預設 5000 us) 與 `pre_abort()`，卡死時印出 TEST FAILED。`wait_cpl` 本身仍無逾時 | 以 G-01 mutant 驗證：原本卡住的測試在 watchdog 時間到時 FAIL |
 | G-01 | 已修正 (Stage 2) | `pcie_tl_rx.sv` `S_CPL_NODATA` | Mutation：把修正拿掉後 `pcie_tl_app_ur_test` 失敗 / 卡死，確認測試有打到 |
-| G-02 (Completion Timeout) 與 R-08 | **已實作** (review 後新增；設計先經過一輪對抗式設計審查) | Tag 狀態機 FREE/QUEUED/ACTIVE/ARRIVED/QUAR/DRAIN、epoch 計時 (L, 1.25L]、RX ingress snoop 判定收到、snoop 看到但 parser 沒有交付的最後一筆 Completion (Malformed，即 R-08；缺 SOP；Requester ID 改變) 讓計時恢復，以 parser 封包數對照進入時的快照判斷 (兩輪實作審查後取代原本只看 Malformed 的做法：原做法遇到缺 SOP 時 Tag 會永久卡住，前面一筆非最後的 Malformed Completion 也可能造成誤判逾時)、隔離期不重用 Tag 且不釋放預留量、DevCap2/DevCtl2、新 port `cto_valid`/`cto_tag`/`err_cpl_timeout`；見 architecture.md 9.5 | `pcie_tl_cpl_timeout_test` (隨機丟棄 / 部分 / 遲到、關閉位元、四種設定值)、`pcie_adv_cto_test` (32 Tag 用盡恢復、Malformed 最後一筆、4 KB 讀取 BC=0、tx_ready 卡住、隔離中與計時中的 Tag 遇到 link down、應用端停止接收、隔離結束時遲到的 Completion 還在 RX buffer、最後一筆缺 SOP)；並以 19 個 RTL mutant 確認測試會抓到錯誤 |
+| G-02 (Completion Timeout) 與 R-08 | **已實作** (review 後新增；設計先經過一輪對抗式設計審查) | Tag 狀態機 FREE/QUEUED/ACTIVE/ARRIVED/QUAR/DRAIN、epoch 計時 (L, 1.25L]、RX ingress snoop 判定收到、snoop 看到但 parser 沒有交付的最後一筆 Completion (Malformed，即 R-08；缺 SOP；Requester ID 改變) 讓計時恢復，以 parser 封包數對照進入時的快照判斷 (兩輪實作審查後取代原本只看 Malformed 的做法：原做法遇到缺 SOP 時 Tag 會永久卡住，前面一筆非最後的 Malformed Completion 也可能造成誤判逾時)、隔離期不重用 Tag 且不釋放預留量、DevCap2/DevCtl2、新 port `cto_valid`/`cto_tag`/`err_cpl_timeout`；見 architecture.md 9.5 | `pcie_tl_cpl_timeout_test` (隨機丟棄 / 部分 / 遲到、關閉位元、四種設定值)、`pcie_adv_cto_test` (32 Tag 用盡恢復、Malformed 最後一筆、4 KB 讀取 BC=0、tx_ready 卡住、隔離中與計時中的 Tag 遇到 link down、應用端停止接收、隔離結束時遲到的 Completion 還在 RX buffer、最後一筆缺 SOP)；並以 20 個 RTL mutant 確認測試會抓到錯誤 (17 個被抓到；3 個存活原因見第 8 節) |
 | G-03 (Poisoned TLP) | **已實作** (review 後新增) | RX 解碼 EP；BAR0 命中的 poisoned MWr 丟棄、poisoned CfgWr0 回 UR 不寫入、poisoned CplD 照送並以新 port `cpl_poisoned` 標示；新 port `err_poisoned`；Status[15] / Status[8] (PER=1) / DevSts[1] | 新測試 `pcie_tl_poison_test` (兩階段 PER=0/1，含 RW1C 清除)；`pcie_adv_cov_closure_test` 中的 EP=1 MWr 也改為預期 poisoned |
 | T-02/T-03/T-04 | T-02、T-04 已由 Stage 3 的進階元件處理 (`pcie_adv_*`)；T-03 未處理 | | |
 | 其餘 Med / Low | 未處理，見各節 | | |
@@ -437,3 +437,30 @@ seed 2: [18362000] %Error: pcie_link_if.sv:96: Assertion failed in tb_top.link_i
 6. **T-03、T-04、T-25、T-26** — Scoreboard 補強，把 `pcie_adv_fc_checker` 併入 env。
 7. **L-01、L-02、L-05、L-06、C-01、C-02** — 合成 / 整合前處理：區域變數搬出 always_ff、RX FIFO 換成 RAM、參數檢查、reset 與 `link_up` 同步器。
 8. 更新 `docs/architecture.md`：G-01 標為已修；G-09、G-14 升級；4.3 節補上 link down 時每個介面的行為。
+
+## 8. G-02 Mutation testing 結果
+
+每個 mutant 只改 RTL 一處，跑 `pcie_adv_cto_test` seed 1、`pcie_tl_cpl_timeout_test` seed 1-3、`pcie_adv_slow_app_test` seed 1，任一測試失敗即算抓到。
+
+| Mutant | 改動 | 結果 |
+|---|---|---|
+| M01 | 配 Tag 時就開始計時 (不等 MRd 送出) | 抓到 |
+| M03 | Ingress snoop 把任何 Completion 都當成最後一筆 | 存活：等價。非最後一筆只會讓計時暫停到 parser 消化它為止，之後 `arr_lost` 讓 Tag 回 ACTIVE、age 保留，逾時時間只差一個掃描週期內 |
+| M04 | 逾時後不隔離 | 抓到 |
+| M05 | 不等 DRAIN | 抓到 (情境 8) |
+| M06 | age ≥ 4 就逾時 | 抓到 |
+| M07 | 忽略 Completion Timeout Disable | 抓到 |
+| M08 | 隔離中的 Tag 仍算 outstanding | 抓到 |
+| M09 | 交付中不擋逾時 (`scan_hold`) | 抓到 (情境 7b) |
+| M10 | 進入隔離時不清 age | 抓到 |
+| M11 | ARRIVED 也會逾時 | 抓到 |
+| M12 | 0001b 的 L 算錯 | 抓到 |
+| M13 | DRAIN 結束不釋放 RX 預留量 | 抓到 |
+| M14 | Byte Count 0 不當成 4096 | 抓到 (情境 4) |
+| M15 | DRAIN 快照不計正在進入的 TLP | 存活：真正的覆蓋缺口，但時間窗很窄。只有在隔離結束那一拍遲到的 Completion 剛好進入一半、且 link 很慢時才有差。測試平台看不到隔離何時結束，無法穩定打中；已在 architecture.md 9.5 列為限制 |
+| M16 | 逾時不設 Device Status NFED | 抓到 |
+| M17 | 沒有 `arr_lost` | 抓到 (情境 9) |
+| M18 | link down 不清 Tag 狀態 | 抓到 (情境 6) |
+| M19 | 沒有 ARRIVED (只靠交付停止計時) | 抓到 (情境 7a) |
+| M20 | 第二筆最後 Completion 不更新快照 | 抓到 (情境 11) |
+| M21 | `arr_lost` 不看 `scan_hold` | 存活：等價。不含此條件時 Cpl (無資料) 交付前 Tag 可能短暫回 ACTIVE，但 `cpl_hold` 仍擋住逾時，交付後正常釋放 |

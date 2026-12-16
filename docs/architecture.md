@@ -679,6 +679,7 @@ EP bit 只對帶 data 的 TLP 解碼 (`h_ep = hdr[0][14] && Fmt[1]`)。錯誤只
 
 限制：
 - 隔離期之後 (送出後約 2.25L 以上) 才到的 Completion 不受保護，可能配對到重新配出的 Tag。
+- 隔離結束的那一拍，若遲到的 Completion 正好進入 RX buffer 一半，快照會把它算進去 (`ing_mid_pkt`)；這個情況測試平台無法穩定產生，只靠設計審查確認 (見 review.md 第 8 節 M15)。
 - 中間某一筆 Completion 遺失但最後一筆有到時，計時依最後一筆停止，不會逾時 (屬於 G-10：沒有檢查每個 Tag 的剩餘 Byte Count)。
 
 ---
