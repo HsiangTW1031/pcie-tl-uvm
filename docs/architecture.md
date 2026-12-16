@@ -663,7 +663,7 @@ EP bit 只對帶 data 的 TLP 解碼 (`h_ep = hdr[0][14] && Fmt[1]`)。錯誤只
 | FREE | 可配置 | 應用端 MRd 握手 → QUEUED |
 | QUEUED | 已配 Tag，MRd 還在 NP 佇列 / TX | MRd 最後一個 DW 被 `tx_ready` 接受 (`np_sent`) → ACTIVE，計時開始 |
 | ACTIVE | 等 Completion，計時中 | 最後一筆 Completion 進 RX buffer (ingress snoop) → ARRIVED；交付完成 → FREE；逾時 → QUAR |
-| ARRIVED | 最後一筆 Completion 已進入 RX buffer，等 parser 交給應用端；age 照算但不會逾時 | 交付完成 → FREE；該 Completion 被判 Malformed (`cpl_bad`)，或 parser 已消化它卻沒有交付 (封包數超過進入時記下的快照：缺 SOP 等 framing 錯誤、Requester ID 已改變而判成 Unexpected) → ACTIVE，age 保留 |
+| ARRIVED | 最後一筆 Completion 已進入 RX buffer，等 parser 交給應用端；age 照算但不會逾時 | 交付完成 → FREE；parser 已消化它卻沒有交付 (parser 消化的封包數超過進入時記下的快照：Malformed、缺 SOP 等 framing 錯誤、Requester ID 已改變而判成 Unexpected) → ACTIVE，age 保留。之後若又收到該 Tag 的最後一筆 Completion，快照改記新的那筆 |
 | QUAR | 已逾時，隔離中 (Tag 不再被視為 outstanding) | 至少 L 之後 → DRAIN |
 | DRAIN | 等 parser 消化完 QUAR 結束前已進入 RX buffer 的所有 TLP | 完成 → FREE，釋放預留量 |
 
@@ -674,6 +674,8 @@ EP bit 只對帶 data 的 TLP 解碼 (`h_ep = hdr[0][14] && Fmt[1]`)。錯誤只
 - 逾時：`cto_valid` / `cto_tag`、`err_cpl_timeout`，Device Status.Non-Fatal Error Detected = 1。
 - 關閉 (DevCtl2[4] = 1)：不逾時，age 照常累加；重新開啟時已超過 L 的請求會立即逾時。執行中改變 DevCtl2 的效果由實作決定 (規格允許)。
 - Link down：所有 Tag 回 FREE。
+
+- 封包計數器為 10 bit，以有號差值比較；RX buffer 內同時最多 RX_MAX_PKTS + 1 個 TLP，所以 RX_MAX_PKTS 必須 ≤ 510 (pcie_tl_rx 在 elaboration 時檢查)。
 
 限制：
 - 隔離期之後 (送出後約 2.25L 以上) 才到的 Completion 不受保護，可能配對到重新配出的 Tag。

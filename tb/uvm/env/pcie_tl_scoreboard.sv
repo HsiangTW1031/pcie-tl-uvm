@@ -47,6 +47,7 @@ class pcie_app_rd extends uvm_object;
   `uvm_object_utils(pcie_app_rd)
   pcie_req_item req;
   int unsigned  got_dw;
+  int unsigned  lost_dw;        // data of its completions dropped as Malformed (not delivered)
   // completion timeout bookkeeping
   time          tx_time;        // MRd left the DUT (link monitor, EOP)
   int unsigned  lim_cyc;        // timeout limit L in cycles when it was sent
@@ -173,7 +174,11 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
                   predict_np(t, 1);
       TLP_MSG, TLP_MSGD: ;                                // silently discarded
       TLP_CPL, TLP_CPLD:
-        if (t.kind == TLP_CPLD && t.len > cfgm.mps_dw()) exp_malformed++;   // CplD above MPS
+        if (t.kind == TLP_CPLD && t.len > cfgm.mps_dw()) begin             // CplD above MPS
+          exp_malformed++;
+          if (t.tag[7:5] == 0 && app_rd.exists(t.tag[4:0]) && t.req_id == cfgm.completer_id())
+            app_rd[t.tag[4:0]].lost_dw += t.len;     // a missing middle completion is not detected (G-10)
+        end
         else predict_app_cpl(t);
       default: ;
     endcase
@@ -468,9 +473,9 @@ class pcie_tl_scoreboard extends uvm_scoreboard;
       app_rd[c.tag].got_dw += c.data.size();
       if (c.last) begin
         if (c.status == PCIE_CPL_SC)
-          chk(app_rd[c.tag].got_dw == app_rd[c.tag].req.len, id,
-              $sformatf("read tag %0d returned %0d DW, requested %0d", c.tag,
-                        app_rd[c.tag].got_dw, app_rd[c.tag].req.len));
+          chk(app_rd[c.tag].got_dw + app_rd[c.tag].lost_dw == app_rd[c.tag].req.len, id,
+              $sformatf("read tag %0d returned %0d DW (+%0d dropped as Malformed), requested %0d", c.tag,
+                        app_rd[c.tag].got_dw, app_rd[c.tag].lost_dw, app_rd[c.tag].req.len));
         app_rd.delete(c.tag);
       end
     end

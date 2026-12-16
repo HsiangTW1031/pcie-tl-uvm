@@ -67,8 +67,6 @@ module pcie_tl_requester
   input  logic [4:0]   np_sent_tag,
   input  logic         arrive_final_valid, // RX ingress: final completion arrived
   input  logic [4:0]   arrive_final_tag,
-  input  logic         cpl_bad_valid,    // RX: completion for this tag dropped as Malformed
-  input  logic [4:0]   cpl_bad_tag,
   input  logic         cpl_hold_valid,   // RX parser busy with a completion of this tag
   input  logic [4:0]   cpl_hold_tag,
   input  logic [9:0]   ing_pkt_cnt,      // RX: TLPs written into the buffer
@@ -222,10 +220,11 @@ module pcie_tl_requester
   //   FREE    -> QUEUED   tag allocated at the application handshake
   //   QUEUED  -> ACTIVE   MRd transmitted (np_sent): timer starts, age = 0
   //   ACTIVE  -> ARRIVED  final completion entered the RX buffer: timer stops
-  //   ARRIVED -> ACTIVE   that completion was dropped as Malformed (cpl_bad), or the
-  //                       parser consumed it without delivering it (prs_pkt_cnt passed
-  //                       the snapshot taken at arrival: framing error, Requester ID
-  //                       changed, ...): timer resumes with its age kept
+  //   ARRIVED -> ACTIVE   the parser consumed that completion without delivering it
+  //                       (prs_pkt_cnt passed the snapshot taken at arrival: Malformed,
+  //                       framing error, Requester ID changed, ...): timer resumes with
+  //                       its age kept. The snapshot is renewed by every further final
+  //                       completion seen for the tag, so the tag waits for the last one.
   //   ACTIVE/ARRIVED -> FREE  final completion delivered (tag_free), reservation released
   //   ACTIVE  -> QUAR     timeout: cto_valid pulse, tag no longer expected, age = 0
   //   QUAR    -> DRAIN    quarantine of >= L elapsed; snapshot of the RX ingress count
@@ -355,7 +354,8 @@ module pcie_tl_requester
             end
           TS_ARRIVED:
             if (tag_free_valid && tag_free == 5'(i))      st = TS_FREE;
-            else if (cpl_bad_valid && cpl_bad_tag == 5'(i)) st = TS_ACTIVE;   // age kept
+            else if (arrive_final_valid && arrive_final_tag == 5'(i))
+              tsnap[i] <= ing_pkt_cnt + 10'd1;          // wait for this one instead
             else if (arr_lost && scan_idx == 5'(i))         st = TS_ACTIVE;   // age kept
           TS_QUAR:
             if (quar_end && scan_idx == 5'(i)) begin

@@ -305,7 +305,9 @@ class pcie_cpl_timeout_vseq extends pcie_base_vseq;
     set_devctl2(5'b00010);                         // re-enable: the read times out now
     wait_cto(n0 + 1, 2 * l, "after re-enable");
     // a timeout held back by the disable bit must still get a full quarantine:
-    // the next read must not get the timed-out tag (also the scoreboard reuse check)
+    // a read well after the scanner revisited the tag (but < L) must not get it
+    // (also the scoreboard reuse check)
+    clocks(3 * l / 4);
     app_read(64'h0000_0000_C700_1000, 1);
     clocks(5);                                     // request monitor -> scoreboard
     if (p_sequencer.sb.last_rd_tag == p_sequencer.sb.last_cto_tag)

@@ -178,8 +178,8 @@ module pcie_tl_top
   // Completion timeout plumbing (G-02)
   logic [3:0]  cto_value;
   logic        cto_disable;
-  logic        np_sent_valid, arrive_final_valid, cpl_bad_valid, cpl_hold_valid, ing_mid_pkt;
-  logic [4:0]  np_sent_tag, arrive_final_tag, cpl_bad_tag, cpl_hold_tag;
+  logic        np_sent_valid, arrive_final_valid, cpl_hold_valid, ing_mid_pkt;
+  logic [4:0]  np_sent_tag, arrive_final_tag, cpl_hold_tag;
   logic [9:0]  ing_pkt_cnt, prs_pkt_cnt;
   assign err_cpl_timeout = cto_valid;
 
@@ -283,8 +283,6 @@ module pcie_tl_top
     .ev_poison_cpl   (ev_poison_cpl),
     .arrive_final_valid (arrive_final_valid),
     .arrive_final_tag   (arrive_final_tag),
-    .cpl_bad_valid      (cpl_bad_valid),
-    .cpl_bad_tag        (cpl_bad_tag),
     .cpl_hold_valid     (cpl_hold_valid),
     .cpl_hold_tag       (cpl_hold_tag),
     .ing_pkt_cnt        (ing_pkt_cnt),
@@ -373,8 +371,6 @@ module pcie_tl_top
     .np_sent_tag        (np_sent_tag),
     .arrive_final_valid (arrive_final_valid),
     .arrive_final_tag   (arrive_final_tag),
-    .cpl_bad_valid      (cpl_bad_valid),
-    .cpl_bad_tag        (cpl_bad_tag),
     .cpl_hold_valid     (cpl_hold_valid),
     .cpl_hold_tag       (cpl_hold_tag),
     .ing_pkt_cnt        (ing_pkt_cnt),

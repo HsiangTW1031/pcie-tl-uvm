@@ -454,6 +454,7 @@ module tb_smoke;
     end
     check(app_cpl_data.size() == 16, $sformatf("app completion size %0d", app_cpl_data.size()));
     foreach (app_cpl_data[i]) check(app_cpl_data[i] == 32'hCAFE_0000 + i, "app completion data");
+    repeat (2) @(posedge clk);       // the tag is released by a non-blocking update of the same edge
     check(dut.tag_outstanding == 0, "tag released");
 
     // 32-bit address MRd with multiple outstanding tags

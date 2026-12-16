@@ -1059,7 +1059,12 @@ endclass : pcie_adv_slow_app_dir
 //     8. late completion still in the RX buffer when the quarantine ends: the tag
 //        is not reused until the parser has dropped it (DRAIN)
 //     9. final completion without SOP: seen by the ingress snoop, dropped by the
-//        parser as Malformed (no cpl_bad): the tag must still time out
+//        parser as Malformed: the tag must still time out
+//    10. malformed non-final completion followed by the valid final one, both
+//        queued behind a stalled delivery past the deadline: no timeout
+//    11. final completion without SOP, then a long completion of another read,
+//        then the valid final completion, all queued past the deadline: the
+//        tag waits for the last final completion seen, no timeout
 // =============================================================================
 class pcie_adv_cto_dir extends pcie_adv_rc_seq;
   `uvm_object_utils(pcie_adv_cto_dir)
@@ -1103,8 +1108,8 @@ class pcie_adv_cto_dir extends pcie_adv_rc_seq;
   endtask
 
   task body();
-    pcie_tlp_item t, r2, tx;
-    int unsigned  n0, rdy;
+    pcie_tlp_item t, r2, tx, q[$];
+    int unsigned  n0, rdy, m;
     time          tc;
 
     // ---------------- 1. 32 dropped reads, recovery ----------------
@@ -1203,11 +1208,17 @@ class pcie_adv_cto_dir extends pcie_adv_rc_seq;
     while (!rd_done) clocks(1);
     link_bounce(40);
     fork app_reads(32, 64'h0000_0002_7000_0000, 1); join_none
+    q.delete();
     for (int i = 0; i < 32; i++) begin                       // every tag is free again at once
       get_dut_req(t, 300);
       if (t == null) return;
-      complete_rd(t);
+      q.push_back(t);
     end
+    // tags 0 and 1 were quarantined before the link down (lowest free tag first)
+    if (q[0].tag != 0 || q[1].tag != 1)
+      `uvm_error("ADV_CTO", $sformatf("first tags after link down %0d, %0d: quarantine survived the link down",
+                                      q[0].tag, q[1].tag))
+    foreach (q[i]) complete_rd(q[i]);
     while (!rd_done) clocks(1);
     settle(200);
     clocks(l + l / 2);                                       // flushed reads must never time out
@@ -1292,6 +1303,57 @@ class pcie_adv_cto_dir extends pcie_adv_rc_seq;
     wait_cto(n0 + 1, 4 * l, "final completion dropped (no SOP)");
     settle(100);
     quarantine_over();
+    // ---------------- 10. malformed non-final completion, valid final one queued ----------------
+    n0  = sb.n_cto;
+    m   = ecfg.mps_dw();
+    fork app_reads(1, 64'h0000_0002_C000_0000, 16); join_none
+    get_dut_req(r2);                                         // Y: blocks the parser
+    if (r2 == null) return;
+    while (!rd_done) clocks(1);
+    fork app_reads(1, 64'h0000_0002_C100_0000, 3 * m); join_none
+    get_dut_req(t);                                          // X
+    if (t == null) return;
+    while (!rd_done) clocks(1);
+    ecfg.req_cfg.cpl_ready_pct = 0;
+    clocks(4);
+    complete_rd(r2);
+    // C1: 2*MPS of data (Malformed, not final), C2: the final MPS
+    send(mk_cpl(t, PCIE_CPL_SC, 2 * m, 12 * m, {t.addr[6:2], 2'b00}, 0, t.addr));
+    send(mk_cpl(t, PCIE_CPL_SC, m, 4 * m, 7'(t.addr + 8 * m), 0, t.addr + 8 * m));
+    clocks(3 * l);
+    ecfg.req_cfg.cpl_ready_pct = rdy;
+    settle(200);
+    if (sb.n_cto != n0)
+      `uvm_error("ADV_CTO", "timeout after a malformed non-final completion although the final one was queued")
+
+    // ---------------- 11. no-SOP final, long completion of another read, valid final ----------------
+    n0 = sb.n_cto;
+    fork app_reads(1, 64'h0000_0002_D000_0000, 16); join_none
+    get_dut_req(r2);                                         // Y: blocks the parser
+    if (r2 == null) return;
+    while (!rd_done) clocks(1);
+    fork app_reads(1, 64'h0000_0002_D100_0000, 4 * m); join_none
+    get_dut_req(tx);                                         // V: long read
+    if (tx == null) return;
+    while (!rd_done) clocks(1);
+    fork app_reads(1, 64'h0000_0002_D200_0000, 1); join_none
+    get_dut_req(t);                                          // W
+    if (t == null) return;
+    while (!rd_done) clocks(1);
+    ecfg.req_cfg.cpl_ready_pct = 0;
+    clocks(4);
+    complete_rd(r2);
+    clocks(4);                                               // Y has passed the link monitor
+    sb.rx_force_malformed++;
+    drv.no_sop_next = 1;
+    complete_rd(t);                                          // F1 for W: no SOP
+    complete_rd(tx);                                         // V: 4 completions of MPS
+    complete_rd(t);                                          // F2 for W: valid
+    clocks(3 * l);
+    ecfg.req_cfg.cpl_ready_pct = rdy;
+    settle(200);
+    if (sb.n_cto != n0)
+      `uvm_error("ADV_CTO", "timeout although a valid final completion was queued behind a dropped one")
     `uvm_info("ADV_CTO", $sformatf("completion timeouts: %0d, late completions: %0d, tag reuses checked: %0d",
                                    sb.n_cto, sb.n_late_cpl, sb.n_tag_reuse), UVM_LOW)
   endtask

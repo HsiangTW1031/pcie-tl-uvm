@@ -91,8 +91,6 @@ module pcie_tl_rx
   // ---- Completion timeout support (G-02) ----
   output logic         arrive_final_valid, // final completion of a request entered the RX buffer
   output logic [4:0]   arrive_final_tag,
-  output logic         cpl_bad_valid,      // a completion for one of our tags was dropped as Malformed
-  output logic [4:0]   cpl_bad_tag,
   output logic         cpl_hold_valid,     // parser is deciding on / delivering a completion for this tag
   output logic [4:0]   cpl_hold_tag,
   output logic [9:0]   ing_pkt_cnt,        // TLPs fully written into the RX buffer (wraps)
@@ -121,6 +119,10 @@ module pcie_tl_rx
     else if (!link_up)                in_cnt <= '0;
     else if (rx_valid && rx_ready)    in_cnt <= rx_eop ? 11'd0 : in_cnt_nxt;
   end
+
+  initial if (RX_MAX_PKTS > 510)
+    $fatal(1, "pcie_tl_rx: RX_MAX_PKTS = %0d, the 10-bit completion-timeout packet counters need <= 510",
+           RX_MAX_PKTS);
 
   pcie_tl_fifo #(.WIDTH(11), .DEPTH(RX_MAX_PKTS)) u_len_fifo (
     .clk   (clk),
@@ -157,7 +159,10 @@ module pcie_tl_rx
   //   the parser hands it to a (possibly slow) application. At DW2 of a 3DW
   //   Cpl/CplD addressed to us, report the tag if this is the request's final
   //   completion (same cpl_is_last() as the parser). The requester ignores the
-  //   report unless the tag is ACTIVE.
+  //   report unless the tag is ACTIVE or ARRIVED.
+  //   The requester compares 10-bit packet counts (ing_pkt_cnt / prs_pkt_cnt)
+  //   with a signed difference: at most RX_MAX_PKTS + 1 TLPs can lie between a
+  //   snapshot and the parser, so RX_MAX_PKTS must stay below 511.
   // ---------------------------------------------------------------------------
   logic [31:0] sn_dw0, sn_dw1;
   logic [10:0] sn_idx;
@@ -386,8 +391,6 @@ module pcie_tl_rx
   logic pkt_end;        // final word of the current packet consumed
   logic set_malformed, set_ur, set_unexp, set_rcv_ur, set_rcv_ca;
   logic set_poison_req, set_poison_cpl;
-  logic set_cpl_bad;
-  logic [4:0] cpl_bad_tag_q;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -425,8 +428,6 @@ module pcie_tl_rx
       set_rcv_ca     <= 1'b0;
       set_poison_req <= 1'b0;
       set_poison_cpl <= 1'b0;
-      set_cpl_bad    <= 1'b0;
-      cpl_bad_tag_q  <= '0;
     end else if (!link_up) begin
       state         <= S_IDLE;
       pkt_end       <= 1'b0;
@@ -437,12 +438,10 @@ module pcie_tl_rx
       set_rcv_ca    <= 1'b0;
       set_poison_req <= 1'b0;
       set_poison_cpl <= 1'b0;
-      set_cpl_bad    <= 1'b0;
     end else begin
       pkt_end       <= 1'b0;
       set_poison_req <= 1'b0;
       set_poison_cpl <= 1'b0;
-      set_cpl_bad    <= 1'b0;
       set_malformed <= 1'b0;
       set_ur        <= 1'b0;
       set_unexp     <= 1'b0;
@@ -532,13 +531,6 @@ module pcie_tl_rx
 
           if (malformed) begin
             set_malformed <= 1'b1;
-            // A dropped completion for one of our tags: if the ingress snoop had
-            // already stopped that tag's timer, the requester restarts it (G-02).
-            if ((h_kind == K_CPL || h_kind == K_CPLD) &&
-                (h_cpl_req_id == completer_id) && (h_cpl_tag[7:5] == 3'b0)) begin
-              set_cpl_bad   <= 1'b1;
-              cpl_bad_tag_q <= h_cpl_tag[4:0];
-            end
             if (pkt_ended) begin
               pkt_end <= 1'b1;
               state   <= S_IDLE;
@@ -730,7 +722,5 @@ module pcie_tl_rx
   assign ev_rcv_ca_cpl = set_rcv_ca;
   assign ev_poison_req = set_poison_req;
   assign ev_poison_cpl = set_poison_cpl;
-  assign cpl_bad_valid = set_cpl_bad;
-  assign cpl_bad_tag   = cpl_bad_tag_q;
 
 endmodule : pcie_tl_rx
