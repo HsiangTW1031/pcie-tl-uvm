@@ -1,0 +1,94 @@
+Magic 271485
+Revision Verdi_O-2018.09
+
+; pcie_tl.rc - nWave signal groups for the PCIe TL UVM testbench
+; Use: make verdi TEST=<test> SEED=<seed>   (or nWave: File > Restore Signal)
+; Buses are shown in hex. TLP DW0 on the sop beat: [31:29] Fmt [28:24] Type [9:0] Length
+
+signalSpacing 5
+windowTimeUnit 1ns
+
+addGroup "Clock / link"
+addSignal -h 15 /tb_top/clk
+addSignal -h 15 /tb_top/rst_n
+addSignal -h 15 /tb_top/link_if/link_up
+addGroup "RC -> DUT (rx TLPs)"
+addSignal -h 15 /tb_top/link_if/rx_valid
+addSignal -h 15 /tb_top/link_if/rx_ready
+addSignal -h 15 /tb_top/link_if/rx_sop
+addSignal -h 15 /tb_top/link_if/rx_eop
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/rx_data[31:0]
+addGroup "DUT -> RC (tx TLPs)"
+addSignal -h 15 /tb_top/link_if/tx_valid
+addSignal -h 15 /tb_top/link_if/tx_ready
+addSignal -h 15 /tb_top/link_if/tx_sop
+addSignal -h 15 /tb_top/link_if/tx_eop
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/tx_data[31:0]
+addGroup "Flow control: RC limits (DUT TX)"
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_ph_limit[7:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_pd_limit[11:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_nph_limit[7:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_npd_limit[11:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_cplh_limit[7:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_cpld_limit[11:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_inf[5:0]
+addGroup "Flow control: DUT TX consumed"
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_ph_cons[7:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_pd_cons[11:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_nph_cons[7:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_npd_cons[11:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_cplh_cons[7:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_cpld_cons[11:0]
+addGroup "Flow control: DUT RX advertised"
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_ph_alloc[7:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_pd_alloc[11:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_nph_alloc[7:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/link_if/fc_npd_alloc[11:0]
+addGroup "App requester: request / write data"
+addSignal -h 15 /tb_top/req_if/req_valid
+addSignal -h 15 /tb_top/req_if/req_ready
+addSignal -h 15 /tb_top/req_if/req_wr
+addSignal -h 15 -UNSIGNED -HEX /tb_top/req_if/req_addr[63:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/req_if/req_len[10:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/req_if/req_first_be[3:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/req_if/req_last_be[3:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/req_if/req_tag[4:0]
+addSignal -h 15 /tb_top/req_if/wd_valid
+addSignal -h 15 /tb_top/req_if/wd_ready
+addSignal -h 15 /tb_top/req_if/wd_last
+addSignal -h 15 -UNSIGNED -HEX /tb_top/req_if/wd_data[31:0]
+addGroup "App requester: completions / timeout"
+addSignal -h 15 /tb_top/req_if/cpl_valid
+addSignal -h 15 /tb_top/req_if/cpl_ready
+addSignal -h 15 /tb_top/req_if/cpl_sop
+addSignal -h 15 /tb_top/req_if/cpl_eop
+addSignal -h 15 /tb_top/req_if/cpl_last
+addSignal -h 15 -UNSIGNED -HEX /tb_top/req_if/cpl_tag[4:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/req_if/cpl_status[2:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/req_if/cpl_byte_count[12:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/req_if/cpl_lower_addr[6:0]
+addSignal -h 15 /tb_top/req_if/cpl_poisoned
+addSignal -h 15 -UNSIGNED -HEX /tb_top/req_if/cpl_data[31:0]
+addSignal -h 15 /tb_top/req_if/cto_valid
+addSignal -h 15 -UNSIGNED -HEX /tb_top/req_if/cto_tag[4:0]
+addGroup "Target (BAR0) side"
+addSignal -h 15 /tb_top/tgt_if/wr_valid
+addSignal -h 15 /tb_top/tgt_if/wr_ready
+addSignal -h 15 -UNSIGNED -HEX /tb_top/tgt_if/wr_addr[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/tgt_if/wr_data[31:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/tgt_if/wr_be[3:0]
+addSignal -h 15 /tb_top/tgt_if/rd_valid
+addSignal -h 15 /tb_top/tgt_if/rd_ready
+addSignal -h 15 -UNSIGNED -HEX /tb_top/tgt_if/rd_addr[31:0]
+addSignal -h 15 /tb_top/tgt_if/rdata_valid
+addSignal -h 15 -UNSIGNED -HEX /tb_top/tgt_if/rdata[31:0]
+addGroup "Errors / config"
+addSignal -h 15 /tb_top/tgt_if/err_malformed
+addSignal -h 15 /tb_top/tgt_if/err_ur
+addSignal -h 15 /tb_top/tgt_if/err_unexp_cpl
+addSignal -h 15 /tb_top/tgt_if/err_poisoned
+addSignal -h 15 /tb_top/tgt_if/err_cpl_timeout
+addSignal -h 15 /tb_top/tgt_if/cfg_mem_en
+addSignal -h 15 /tb_top/tgt_if/cfg_bus_master_en
+addSignal -h 15 -UNSIGNED -HEX /tb_top/tgt_if/cfg_completer_id[15:0]
+addSignal -h 15 -UNSIGNED -HEX /tb_top/tgt_if/cfg_mps[2:0]

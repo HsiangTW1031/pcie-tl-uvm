@@ -126,14 +126,21 @@ module tb_top;
     run_test();
   end
 
+// Waveform dump: compile with +define+DUMP_FSDB (VCS/Verdi) or +define+DUMP_VCD.
+// The file name comes from +WAVE_FILE=<name> (the VCS Makefile passes
+// <test>_<seed>.fsdb), default waves.fsdb / waves.vcd.
 `ifdef DUMP_FSDB
   initial begin
-    $fsdbDumpfile("waves.fsdb");
+    string wf;
+    if (!$value$plusargs("WAVE_FILE=%s", wf)) wf = "waves.fsdb";
+    $fsdbDumpfile(wf);
     $fsdbDumpvars(0, tb_top, "+all");
   end
 `elsif DUMP_VCD
   initial begin
-    $dumpfile("waves.vcd");
+    string wf;
+    if (!$value$plusargs("WAVE_FILE=%s", wf)) wf = "waves.vcd";
+    $dumpfile(wf);
     $dumpvars(0, tb_top);
   end
 `endif

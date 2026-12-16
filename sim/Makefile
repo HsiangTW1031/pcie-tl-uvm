@@ -4,10 +4,15 @@
 #   make run TEST=pcie_tl_mixed_test  run one test (SEED=random by default)
 #   make regress                      run every test, summary in regress.log
 #   make cov                          merge coverage and open URG report
-#   make verdi                        open Verdi on the last FSDB (WAVES=1)
+#   make verdi TEST=.. SEED=..        open Verdi on <test>_<seed>.fsdb with the
+#                                     signal groups of pcie_tl.rc (WAVES=1 builds)
+#   Waveforms: make comp WAVES=1 COV=0, then make run TEST=.. SEED=..
+#              writes <test>_<seed>.fsdb (one file per test and seed)
 # =============================================================================
 TEST    ?= pcie_tl_mixed_test
 SEED    ?= $(shell date +%N | cut -c1-8)
+# evaluate the default seed once: the same seed for the run, the log and the fsdb name
+SEED    := $(SEED)
 VERB    ?= UVM_LOW
 WAVES   ?= 0
 COV     ?= 1
@@ -34,6 +39,7 @@ SIM_COV  := -cm line+cond+fsm+tgl+branch+assert -cm_dir cov.vdb -cm_name $(TEST)
 endif
 ifeq ($(WAVES),1)
 VCS_OPTS += +define+DUMP_FSDB
+SIM_WAVE := +WAVE_FILE=$(TEST)_$(SEED).fsdb
 endif
 
 comp:
@@ -41,7 +47,7 @@ comp:
 
 run:
 	./simv +UVM_TESTNAME=$(TEST) +ntb_random_seed=$(SEED) +UVM_VERBOSITY=$(VERB) \
-	       $(SIM_COV) -l $(TEST)_$(SEED).log
+	       $(SIM_COV) $(SIM_WAVE) -l $(TEST)_$(SEED).log
 
 regress: comp
 	@rm -f regress.log
@@ -56,7 +62,7 @@ cov:
 	@echo "open urgReport/dashboard.html"
 
 verdi:
-	verdi -ssf waves.fsdb -dbdir simv.daidir &
+	verdi -dbdir simv.daidir -ssf $(TEST)_$(SEED).fsdb -sswr pcie_tl.rc &
 
 # Directed smoke test without UVM (also runs on Verilator: make -f Makefile.verilator)
 smoke:
@@ -64,6 +70,6 @@ smoke:
 	./simv_smoke -l smoke.log
 
 clean:
-	rm -rf simv* csrc *.daidir *.log *.key *.vpd *.fsdb ucli.key vc_hdrs.h cov.vdb urgReport verdiLog novas* obj_*
+	rm -rf simv* csrc *.daidir *.log *.key *.vpd *.fsdb *.vcd ucli.key vc_hdrs.h cov.vdb urgReport verdiLog novas* obj_*
 
 .PHONY: comp run regress cov verdi smoke clean

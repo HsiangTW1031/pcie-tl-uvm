@@ -43,10 +43,22 @@ docs/                架構設計書 (architecture.md)、Testplan、Code review 
 cd sim
 make comp                              # 編譯（-ntb_opts uvm-1.2）
 make run TEST=pcie_tl_mixed_test       # 跑單一 test，SEED 預設隨機
-make run TEST=pcie_tl_err_test SEED=1 VERB=UVM_MEDIUM WAVES=1
+make run TEST=pcie_tl_err_test SEED=1 VERB=UVM_MEDIUM   # log 中逐筆列出 TLP
 make regress                           # 全部 tests，結果寫入 regress.log
 make cov                               # URG coverage 報告
 ```
+
+### 波形 (Verdi)
+
+```bash
+make clean && make comp WAVES=1 COV=0              # 編譯時打開 FSDB dump
+make run TEST=pcie_tl_rc_mem_test SEED=1           # 產生 pcie_tl_rc_mem_test_1.fsdb
+make verdi TEST=pcie_tl_rc_mem_test SEED=1         # 開 Verdi，載入 sim/pcie_tl.rc 的訊號群組
+```
+
+- 每支 test、每個 seed 各自一個 `<test>_<seed>.fsdb`，不會互相覆蓋；`make regress WAVES=1` 每支 test 都會產生 fsdb。
+- `sim/pcie_tl.rc` 的群組：link、RC→DUT (rx TLP)、DUT→RC (tx TLP)、flow-control credits、應用端 requester (request / completion / timeout)、target (BAR0)、錯誤與設定。也可以在 nWave 用 File > Restore Signal 手動載入。
+- TLP 在 `sop` 那一拍的 `rx_data` / `tx_data` 是 DW0：`[31:29]` Fmt、`[28:24]` Type、`[9:0]` Length。
 
 ## Tests
 
