@@ -1,12 +1,12 @@
 # PCIe AXI Bridge 學習指南 — Stage 2：AXI ↔ PCIe TLP
 
-Stage 1 的指南帶你從波形看懂 PCIe Transaction Layer (TL)。Stage 2 在同一顆 TL (`pcie_tl_top`，原封不動) 外面包了一層 AXI bridge (`pcie_tl_axi_top`)，讓 SoC 裡只會講 AXI 的 CPU、DMA 可以透過它發 PCIe 交易，Host 對 BAR0 的存取也會變成 SoC 上的 AXI 交易。這份指南沿用 Stage 1 的作法：每一課都從實際模擬抓出來的波形出發，逐欄位解碼，再對回 RTL。
+Stage 1 的指南帶你從波形看懂 PCIe [Transaction Layer](learning_guide.md#g-tl) (TL)。Stage 2 在同一顆 TL (`pcie_tl_top`，原封不動) 外面包了一層 [AXI](#g-axi4) bridge (`pcie_tl_axi_top`)，讓 [SoC](#g-soc-noc) 裡只會講 AXI 的 CPU、DMA 可以透過它發 PCIe 交易，[Host](learning_guide.md#g-rc) 對 [BAR0](learning_guide.md#g-bar) 的存取也會變成 SoC 上的 AXI 交易。這份指南沿用 Stage 1 的作法：每一課都從實際模擬抓出來的波形出發，逐欄位解碼，再對回 RTL。
 
-這一級要你在波形上看懂的是 SoC 整合最常被問的幾件事：一個 AXI burst 變成幾個 TLP、AXI 位址怎麼變成 PCIe 位址、AXI ID 和 PCIe Tag 是兩套獨立的編號、為什麼寫入的 B response 可以比 TLP 還早回來、PCIe 的錯誤怎麼變成 AXI 的 `SLVERR` / `DECERR`。
+這一級要你在波形上看懂的是 SoC 整合最常被問的幾件事：一個 AXI [burst](#g-burst) 變成幾個 [TLP](learning_guide.md#g-tlp)、AXI 位址怎麼變成 PCIe 位址、[AXI ID](#g-axi-id) 和 PCIe [Tag](learning_guide.md#g-tag) 是兩套獨立的編號、為什麼寫入的 B response 可以比 TLP 還早回來、PCIe 的錯誤怎麼變成 AXI 的 [`SLVERR`](#g-resp) / `DECERR`。
 
 ## 怎麼使用
 
-1. **先讀完 Stage 1 的 L1–L5** ([learning_guide.md](learning_guide.md))。這一級假設你已經會解 TLP header (Fmt/Type、Length、BE、Requester ID、Tag)、懂 MPS / RCB / Byte Count / Lower Address、懂 Tag 與 completion 的配對、懂 flow control credit。L6 (錯誤) 和 L7 (Completion Timeout) 可以等讀到 A6 再回頭看。各課用到 Stage 1 的觀念時，會直接連回那一課。
+1. **先讀完 Stage 1 的 L1–L5** ([learning_guide.md](learning_guide.md))。這一級假設你已經會解 TLP [header](learning_guide.md#g-header) ([Fmt/Type](learning_guide.md#g-fmt-type)、[Length](learning_guide.md#g-length)、[BE](learning_guide.md#g-be)、[Requester ID](learning_guide.md#g-bdf)、Tag)、懂 [MPS](learning_guide.md#g-mps) / [RCB](learning_guide.md#g-rcb) / [Byte Count](learning_guide.md#g-byte-count) / [Lower Address](learning_guide.md#g-lower-address)、懂 Tag 與 completion 的配對、懂 [flow control](learning_guide.md#g-credit) credit。L6 (錯誤) 和 L7 ([Completion Timeout](learning_guide.md#g-cto)) 可以等讀到 A6 再回頭看。各課用到 Stage 1 的觀念時，會直接連回那一課。
 2. **編譯一次有波形的版本** (之後每課只要 `run` 和 `verdi`)。Stage 2 有自己的 Makefile，所有指令都要加 `-f Makefile.axi`，輸出檔名 (`simv_axi`、`csrc_axi`、`pcie_axi_*.log`、`pcie_axi_*.fsdb`) 和 Stage 1 的不衝突，兩套可以放在同一個 `sim/` 裡：
 
    ```tcsh
@@ -17,35 +17,181 @@ Stage 1 的指南帶你從波形看懂 PCIe Transaction Layer (TL)。Stage 2 在
    ```
 
    `run` 會產生 `<test>_<seed>.log` 與 `<test>_<seed>.fsdb`。`verdi` 會把 `sim/pcie_axi.rc` 裡的 fsdb 路徑填好 (產生 `verdi_axi_signals.rc`) 再開 Verdi，13 個訊號群組自動載入。注意 `make -f Makefile.axi clean` 會刪掉所有 `pcie_axi_*.log` 和 `pcie_axi_*.fsdb`。
-3. **VERB 的選擇**：`VERB=UVM_MEDIUM` 會印出 link 上每一個 TLP 的摘要 (`LINK_MON`)，這是在波形上找時間點的主要依據。想看每一筆 APB 存取要用 `VERB=UVM_HIGH` (`APB_MON` 是 UVM_HIGH 訊息)，log 會變大很多。
+3. **VERB 的選擇**：`VERB=UVM_MEDIUM` 會印出 link 上每一個 TLP 的摘要 (`LINK_MON`)，這是在波形上找時間點的主要依據。想看每一筆 [APB](#g-apb) 存取要用 `VERB=UVM_HIGH` (`APB_MON` 是 UVM_HIGH 訊息)，log 會變大很多。
 4. 每一課開頭的「跑法」給出該課的 test 與 grep 指令，「先開哪些 Verdi 群組」用的是 `pcie_axi.rc` 裡的群組名稱。先自己在波形上做「練習」，再展開「答案」對照。
+5. **專有名詞**：每一課 (以及這份指南開頭的說明) 裡，每個專有名詞第一次出現的地方都連到[名詞速查](#名詞速查)，PCIe 的名詞則連到 Stage 1 指南的名詞速查。看完定義按瀏覽器的上一頁 (Back) 鍵，就回到原來讀的位置。
 
-**這份指南怎麼做出來的**：課文裡的時間、位址、資料，全部來自 Verilator 5.055 (uvm-core 2020.3.1) 用 seed 1 跑出來的 VCD，逐拍取值。在 VCS 上，即使同樣是 `SEED=1`，亂數序列也不一樣，所以以下這些會不同：時間點、隨機資料 (例如 `WDATA`)、隨機的 AXI 屬性 (`AWCACHE`、`AWPROT`)、TB 隨機插入的空拍 (`tx_ready`、APB 傳輸之間的 IDLE)、隨機 test 的位址與長度。以下這些由 sequence 固定，VCS 上也一樣：列舉的結果 (Bus 1 Dev 0、BAR0 = `F000_0000`、MPS = 256B)、APB 初始化寫的每一個值 (ATU 視窗、`IB_BASE`、`CTRL.MRRS`)、directed test 的 AXI 位址 / 長度 / WSTRB / ID，以及由它們推出來的 TLP 結構 (位址、Length、BE、順序、response)。
+**這份指南怎麼做出來的**：課文裡的時間、位址、資料，全部來自 Verilator 5.055 (uvm-core 2020.3.1) 用 seed 1 跑出來的 VCD，逐拍取值。在 VCS 上，即使同樣是 `SEED=1`，亂數序列也不一樣，所以以下這些會不同：時間點、隨機資料 (例如 `WDATA`)、隨機的 AXI 屬性 ([`AWCACHE`](#g-cache-prot)、`AWPROT`)、TB 隨機插入的空拍 (`tx_ready`、APB 傳輸之間的 IDLE)、隨機 test 的位址與長度。以下這些由 sequence 固定，VCS 上也一樣：[列舉](learning_guide.md#g-enumeration)的結果 (Bus 1 Dev 0、BAR0 = `F000_0000`、MPS = 256B)、APB 初始化寫的每一個值 ([ATU](#g-atu) 視窗、[`IB_BASE`](#g-ib-base)、[`CTRL.MRRS`](#g-ctrl-mrrs))、directed test 的 AXI 位址 / 長度 / [WSTRB](#g-wstrb) / ID，以及由它們推出來的 TLP 結構 (位址、Length、BE、順序、response)。
 
 **用事件找時間，不要用時間找事件**：因為時間點一定不同，請用下面的方法在你自己的波形上找到同一個事件：
 
-- **log 找大概的時間**：`LINK_MON` 那一行的時間是該 TLP **最後一拍 (eop)** 的時間；`AXI_INIT` 那一行是 APB 初始化最後一筆寫入完成的時間；`APB_MON` (UVM_HIGH) 是 APB access phase 完成的那一拍。Verilator 的 log 時間單位是 ps (`@ 1322000` = 1322 ns)。VCS 的 log 時間單位取決於 UVM package 編譯時的 timescale，請先拿一筆交易和 Verdi 的時間軸對照一次。
-- **nWave 用值搜尋**：選一個訊號 (例如 `paddr`、`awaddr`、`tx_data`)，用 nWave 的搜尋 (By Value) 找課文給的值 (例如 `12c`、`80011e02`、`60000028`)，再確認同一拍的握手成立：APB 是 `psel && penable` (本 bridge 的 `pready` 恆為 1)，AXI 是 `xVALID && xREADY`，link 是 `tx_valid && tx_ready` 且 `tx_sop=1`。
+- **log 找大概的時間**：`LINK_MON` 那一行的時間是該 TLP **最後一拍 ([eop](learning_guide.md#g-sop-eop))** 的時間；`AXI_INIT` 那一行是 APB 初始化最後一筆寫入完成的時間；`APB_MON` (UVM_HIGH) 是 APB [access phase](#g-apb-phase) 完成的那一拍。Verilator 的 log 時間單位是 ps (`@ 1322000` = 1322 ns)。VCS 的 log 時間單位取決於 UVM package 編譯時的 timescale，請先拿一筆交易和 Verdi 的時間軸對照一次。
+- **nWave 用值搜尋**：選一個訊號 (例如 `paddr`、`awaddr`、`tx_data`)，用 nWave 的搜尋 (By Value) 找課文給的值 (例如 `12c`、`80011e02`、`60000028`)，再確認同一拍的[握手](#g-handshake)成立：APB 是 `psel && penable` (本 bridge 的 `pready` 恆為 1)，AXI 是 `xVALID && xREADY`，link 是 `tx_valid && tx_ready` 且 `tx_sop=1`。
 - **先找握手，再看資料**：AXI 和 APB 的資料只在握手那一拍有意義。課文的每一個列表都註明是在哪個握手條件下取值。
 
 **怎麼讀課文的列表** (和 Stage 1 相同)：每一行的時間是一個 `clk` 上升緣 (週期 4 ns)，值是「這個 edge 之前」的值，也就是 flop 在這個 edge 看到的值。
 
 - DUT 內部的 flop 在 `t` 那一行才出現新值，代表它在 `t - 4 ns` 那個 edge 被寫入；nWave 上的跳變在 `t - 4 ns`。
-- TB driver 驅動的訊號 (APB 的 `psel/penable/paddr/pwdata`、S_AXI 的 `awvalid/awaddr/wdata`、link 的 `rx_*`) 經過 clocking block 的 `output #1`，在 edge 之後 1 ns 才變。所以列表 `t` 那一行的值，在 nWave 上從 `t - 3 ns` 維持到 `t + 1 ns`，游標放在 `t` 就是列表的值。
+- TB driver 驅動的訊號 (APB 的 `psel/penable/paddr/pwdata`、[S_AXI](#g-s-axi-m-axi) 的 `awvalid/awaddr/wdata`、link 的 `rx_*`) 經過 clocking block 的 `output #1`，在 edge 之後 1 ns 才變。所以列表 `t` 那一行的值，在 nWave 上從 `t - 3 ns` 維持到 `t + 1 ns`，游標放在 `t` 就是列表的值。
 
 ## 課程順序
 
 | 課 | 主題 | Test | 學到什麼 |
 |---|---|---|---|
-| [A1](#a1-暫存器apb-與-atu-初始化) | 暫存器、APB 與 ATU 初始化 | `pcie_axi_reg_test`、`pcie_axi_wr_smoke_test` (初始化段)、`pcie_axi_atu_test` (練習) | APB setup / access phase、暫存器表、W1C、ATU 視窗與位址轉換、STATUS 看 TL 的 `cfg_*`、為什麼要 `CTRL.MRRS` |
-| [A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b) | Outbound 寫入 (AW/W -> MWr, WSTRB 切段, MPS, Early B) | `pcie_axi_wr_smoke_test`、`pcie_axi_wr_strb_test`、`pcie_axi_wr_mps128_test` | AW/W 握手、WSTRB 分類與切段、依 MPS 切 MWr、First/Last BE、Early B |
-| [A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r) | Outbound 讀取 (AR -> MRd, MRRS, CplD 組回, 依 AR 順序回 R) | `pcie_axi_rd_smoke_test`、`pcie_axi_rd_split_test`、`pcie_axi_rd_multi_id_test` | 依 MRRS 切 MRd、AXI ID 與 Tag、reorder buffer、Byte Count / Lower Address 檢查、R 依 AR 順序 |
-| [A4](#a4-inbound-host-存取-bar0---m_axi) | Inbound (Host 存取 BAR0 -> M_AXI) | `pcie_axi_ib_wr_test`、`pcie_axi_ib_rd_test`、`pcie_axi_ib_order_test` | `tgt_*` → 單拍 AXI、`IB_BASE` 轉換、`IB_AXI_ATTR`、讀取等較早的寫入收到 B (IB-1) |
-| [A5](#a5-ordering-與-flush-read) | Ordering 與 flush read | `pcie_axi_smoke_test`、`pcie_axi_wr_then_rd_test`、`pcie_axi_fc_stress_test` | Posted / Non-Posted 的 ordering 規則、為什麼 Early B 之後要用讀取確認寫入到達 (flush read)、TL 的 `p_pending` 與 `sel_np` |
-| [A6](#a6-錯誤回報-decerr--slverr-int_status-irq) | 錯誤回報 (DECERR / SLVERR, INT_STATUS, irq) | `pcie_axi_atu_miss_test`、`pcie_axi_unsup_test`、`pcie_axi_rd_ur_test`、`pcie_axi_rd_poison_test`、`pcie_axi_rd_cto_test`、`pcie_axi_irq_test` | 每一種錯誤對應的 AXI response、狀態位元與 interrupt |
-| [A7](#a7-link-down-與-bus-master-enable) | Link down 與 Bus Master Enable | `pcie_axi_link_down_wr_test`、`pcie_axi_link_down_rd_test`、`pcie_axi_link_down_idle_test`、`pcie_axi_bme_test` | link 掉下或 BME=0 時 AXI 側不會卡死、`link_fell` |
+| [A1](#a1-暫存器apb-與-atu-初始化) | 暫存器、APB 與 ATU 初始化 | `pcie_axi_reg_test`、`pcie_axi_wr_smoke_test` (初始化段)、`pcie_axi_atu_test` (練習) | APB setup / access phase、暫存器表、[W1C](#g-w1c)、ATU 視窗與位址轉換、[STATUS](#g-status) 看 TL 的 `cfg_*`、為什麼要 `CTRL.MRRS` |
+| [A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b) | [Outbound](#g-outbound-inbound) 寫入 ([AW](#g-axi-channels)/W -> [MWr](learning_guide.md#g-mwr), WSTRB [切段](#g-segment), MPS, [Early B](#g-early-b)) | `pcie_axi_wr_smoke_test`、`pcie_axi_wr_strb_test`、`pcie_axi_wr_mps128_test` | AW/W 握手、WSTRB 分類與切段、依 MPS 切 MWr、First/Last BE、Early B |
+| [A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r) | Outbound 讀取 (AR -> [MRd](learning_guide.md#g-mrd), [MRRS](learning_guide.md#g-mrrs), [CplD](learning_guide.md#g-cpl) 組回, 依 AR 順序回 R) | `pcie_axi_rd_smoke_test`、`pcie_axi_rd_split_test`、`pcie_axi_rd_multi_id_test` | 依 MRRS 切 MRd、AXI ID 與 Tag、[reorder buffer](#g-reorder-buffer)、Byte Count / Lower Address 檢查、R 依 AR 順序 |
+| [A4](#a4-inbound-host-存取-bar0---m_axi) | Inbound (Host 存取 BAR0 -> M_AXI) | `pcie_axi_ib_wr_test`、`pcie_axi_ib_rd_test`、`pcie_axi_ib_order_test` | [`tgt_*`](#g-tl-if) → 單拍 AXI、`IB_BASE` 轉換、`IB_AXI_ATTR`、讀取等較早的寫入收到 B ([IB-1](#g-ib-1)) |
+| [A5](#a5-ordering-與-flush-read) | [Ordering](learning_guide.md#g-ordering) 與 [flush read](#g-flush-read) | `pcie_axi_smoke_test`、`pcie_axi_wr_then_rd_test`、`pcie_axi_fc_stress_test` | [Posted](learning_guide.md#g-posted) / [Non-Posted](learning_guide.md#g-non-posted) 的 ordering 規則、為什麼 Early B 之後要用讀取確認寫入到達 (flush read)、TL 的 `p_pending` 與 `sel_np` |
+| [A6](#a6-錯誤回報-decerr--slverr-int_status-irq) | 錯誤回報 (DECERR / SLVERR, [INT_STATUS](#g-int-status-irq), irq) | `pcie_axi_atu_miss_test`、`pcie_axi_unsup_test`、`pcie_axi_rd_ur_test`、`pcie_axi_rd_poison_test`、`pcie_axi_rd_cto_test`、`pcie_axi_irq_test` | 每一種錯誤對應的 AXI response、狀態位元與 interrupt |
+| [A7](#a7-link-down-與-bus-master-enable) | [Link down](learning_guide.md#g-link-up) 與 [Bus Master Enable](learning_guide.md#g-command) | `pcie_axi_link_down_wr_test`、`pcie_axi_link_down_rd_test`、`pcie_axi_link_down_idle_test`、`pcie_axi_bme_test` | link 掉下或 BME=0 時 AXI 側不會卡死、[`link_fell`](#g-link-fell) |
 
 建議照順序讀。A1 是基礎：之後每一課的 test 都先跑一遍 A1 的初始化。A2、A3 是兩條主要的資料路徑，A4 是反方向。A5 要先懂 A2 的 Early B 和 A3 的讀取。A6、A7 要先懂 A2、A3 的正常行為。
+
+## 名詞速查
+
+課文裡每一課第一次出現的專有名詞都連到這裡。這一節只收 AXI、APB 與這個 bridge 自己的名詞；PCIe 的名詞 (RC、TLP、MWr、MPS…) 在 Stage 1 指南定義，列在最後的 [PCIe 名詞](#pcie-名詞)。
+
+### SoC 整合與方向
+
+<a id="g-soc-noc"></a>
+**SoC / NoC / interconnect** (System on Chip / Network on Chip)：SoC 是把 CPU、DMA、DDR 控制器和各種周邊做在同一顆晶片上；晶片內部用 interconnect (大型、分散式的叫 NoC) 把各個 master 和 slave 接起來，有點像晶片內部的路由器。這個 bridge 掛在 interconnect 上：S_AXI 讓 CPU / DMA 打 PCIe，M_AXI 把 Host 對 BAR0 的存取送進 SoC，APB 給 CPU 設定暫存器，`irq` 接到 SoC 的 interrupt controller。詳見 [驗證環境長什麼樣子](#驗證環境長什麼樣子)。
+
+<a id="g-outbound-inbound"></a>
+**Outbound / Inbound** (出站 / 入站)：以 SoC 為中心看方向。Outbound 是 SoC 發起、往 PCIe Host 去 (S_AXI 的 AW/W → MWr、AR → MRd)；Inbound 是 Host 發起、存取這顆裝置的 BAR0 (MWr / MRd → `tgt_*` → M_AXI)。詳見 [A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)、[A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r)、[A4](#a4-inbound-host-存取-bar0---m_axi)。
+
+<a id="g-s-axi-m-axi"></a>
+**master / slave、S_AXI / M_AXI**：AXI 交易一律由 master 發起、slave 回應 (例如 CPU 是 master、記憶體是 slave)。Bridge 有兩個 AXI port：S_AXI 是 slave port，讓 SoC 的 master 打進來 (outbound)；M_AXI 是 master port，由 bridge 對 SoC 的記憶體或周邊發出交易 (inbound)。TB 裡分別由 `s_agt` (扮演 master) 和 `m_agt` (扮演 slave 記憶體) 負責。詳見 [驗證環境長什麼樣子](#驗證環境長什麼樣子)。
+
+<a id="g-tl-if"></a>
+**TL 應用端介面** (`req_*` / `wd_*` / `cpl_*` / `cto_*` / `tgt_*`)：Stage 1 的 TL 給應用端用的自訂 valid/ready 介面，不是 AXI。`req_*` + `wd_*` 送出 MWr / MRd (header 和 payload 分開兩個介面)，`cpl_*` 交回 Completion，`cto_*` 報 Completion Timeout，`tgt_*` 是 Host 存取 BAR0 時每個 DW 一次握手的 target 介面。Bridge 的工作就是在 AXI 和這些介面之間轉換。詳見 [A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)、[A4](#a4-inbound-host-存取-bar0---m_axi)。
+
+### AXI4 基本
+
+<a id="g-axi4"></a>
+**AXI4** (Advanced eXtensible Interface 4，Arm AMBA 規格的一部分)：SoC 內部最常用的高效能匯流排協定。讀和寫分開，共五個獨立的 channel，每個 channel 各自用 VALID / READY 握手，支援 burst 和多筆 outstanding。這個 bridge 的 S_AXI、M_AXI 都是資料寬度 32 bit 的 AXI4。詳見 [AXI4 / APB 速查](#axi4--apb-速查)。
+
+<a id="g-axi-channels"></a>
+**AW / W / B / AR / R channel**：AXI4 的五個 channel。寫入用 AW (位址，每個 burst 一次)、W (資料，每拍一次)、B (寫入回應，每個 burst 一次)；讀取用 AR (位址) 和 R (資料加回應，每拍一次)。各 channel 獨立握手，所以讀和寫之間沒有任何先後保證。詳見 [AXI4 / APB 速查](#axi4--apb-速查)。
+
+<a id="g-handshake"></a>
+**VALID / READY 握手** (handshake)：每個 channel 的送出端拉 `VALID`、接收端拉 `READY`，兩者在同一個 clock 上升緣都是 1 才算傳了一筆。送出端不可以等到 `READY` 才拉 `VALID`；`VALID` 一旦拉起，就要連同內容一起保持到握手完成。接收端的 `READY` 可以等 `VALID` 再給，也可以先給。看波形時只在握手那一拍取資料。詳見 [AXI4 / APB 速查](#axi4--apb-速查)。
+
+<a id="g-burst"></a>
+**burst / INCR / AxLEN / AxSIZE**：一筆 AXI 交易給一次位址、接著傳好幾拍資料，叫一個 burst。`AxLEN` = 拍數 − 1 (INCR 最多 256 拍)，`AxSIZE` 決定每拍 2^`AxSIZE` byte，`AxBURST` 選 FIXED / INCR / WRAP (Ax 代表 AW 或 AR)。這個 bridge 只接受 INCR (位址遞增)，FIXED、WRAP 回 SLVERR。詳見 [AXI4 / APB 速查](#axi4--apb-速查)、[A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)。
+
+<a id="g-beat"></a>
+**beat (拍)**：burst 裡的一次資料傳輸，也就是 W 或 R channel 的一次握手。這個 bridge 是 32 bit，一拍最多 4 byte (1 DW)；讀取一定回滿 `arlen+1` 拍。詳見 [A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)。
+
+<a id="g-narrow"></a>
+**narrow transfer**：`AxSIZE` 小於資料寬度的傳輸 (這裡是 `AxSIZE` < 2，每拍 1 或 2 byte)，常用在 byte / halfword 的暫存器存取。這個 bridge 只支援單拍的 narrow，多拍 narrow 回 SLVERR。詳見 [A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r) 例 4。
+
+<a id="g-wstrb"></a>
+**WSTRB** (write strobe)：W channel 每個 byte lane 一個 bit，1 表示這個 byte 要寫，可以不連續 (例如 `0101`)。Bridge 把它變成 MWr 的 First / Last BE，所以 WSTRB 的樣式會決定一個 burst 被切成幾個 MWr；inbound 方向則是把 Host 的 BE 原樣放到 M_AXI 的 WSTRB。詳見 [A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)。
+
+<a id="g-axi-id"></a>
+**AXI ID** (`AWID` / `BID` / `ARID` / `RID`)：master 替每筆交易標的編號，slave 把同一個值放回 B / R，讓 master 對得上是哪一筆。同一個 ID 的回應必須依發出順序，不同 ID 可以亂序；這個 bridge 更嚴格，B 依 AW 順序、R 依 AR 順序。AXI ID 和 PCIe 的 Tag 是兩套互不相關的編號。詳見 [A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r)。
+
+<a id="g-outstanding"></a>
+**outstanding**：已經發出、還沒收到回應的交易。允許多筆 outstanding，master 就不必一筆等一筆，吞吐量才上得去 (像餐廳一次接好幾桌的單)。這個 bridge 的 outbound 讀取最多 8 段 outstanding (`OB_RSEG_MAX`)，inbound 讀 8 筆、寫 1 筆 (`IB_RD_MAX` / `IB_WR_MAX`)。詳見 [A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r)、[A4](#a4-inbound-host-存取-bar0---m_axi)。
+
+<a id="g-resp"></a>
+**OKAY / SLVERR / DECERR** (`BRESP` / `RRESP`)：AXI 的回應碼，寫入每個 burst 一個 `BRESP`，讀取每拍一個 `RRESP`。OKAY 是正常完成；SLVERR (slave error) 是交易到了 slave 但失敗；DECERR (decode error) 是這個位址沒有人認領。這個 bridge 只在 ATU miss 和 Host 回 UR (或保留的 status) 時回 DECERR，其他錯誤 (不支援的 burst、跨 4KB、`OB_EN=0`、link down、BME=0、CA、poisoned、Completion Timeout…) 都回 SLVERR；EXOKAY 永遠不回。詳見 [AXI4 / APB 速查](#axi4--apb-速查)、[A6](#a6-錯誤回報-decerr--slverr-int_status-irq)。
+
+<a id="g-exclusive"></a>
+**exclusive access** (`AxLOCK`)：AXI 用來做 semaphore 的機制 (讀和寫之間沒有別人改過才算成功)，成功時回 EXOKAY。這個 bridge 沒有把它對應到任何 PCIe 機制 (例如 AtomicOp)，而是忽略 `AxLOCK`，當一般交易處理、回 OKAY，master 由此知道 exclusive 沒有成功。詳見 [A6](#a6-錯誤回報-decerr--slverr-int_status-irq) 例 2。
+
+<a id="g-cache-prot"></a>
+**AxCACHE / AxPROT** (`IB_AXI_ATTR`)：AXI 的交易屬性。`AxCACHE` 描述記憶體型別 (bit0 = bufferable：回應可以由中途的 buffer 先給)，`AxPROT` 描述存取權限 (bit0 privileged、bit1 non-secure、bit2 instruction)。S_AXI 收到的這兩組被接受但忽略；M_AXI 發出的值來自 `IB_AXI_ATTR` 暫存器 (UVM 環境：`AxPROT=010` non-secure、`AxCACHE=0000` Device non-bufferable)。詳見 [A4](#a4-inbound-host-存取-bar0---m_axi)。
+
+<a id="g-4kb-boundary"></a>
+**4KB 邊界**：AXI 規定一個 burst 不可以跨 4KB 位址邊界，PCIe 的 Memory 請求也一樣。這個 bridge 的 ATU 以 4KB 為單位、只換 page number，所以合法的 AXI burst 轉換後不會跨 PCIe 的 4KB，不用再切；違規的 burst 在 AW / AR 握手那一拍就判定為 SLVERR，不送 TLP。詳見 [A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)。
+
+### APB 與暫存器
+
+<a id="g-apb"></a>
+**APB / APB4** (Advanced Peripheral Bus)：AMBA 裡的低速設定匯流排，一次一筆，沒有 burst 也沒有 channel，用 `PSEL`、`PENABLE`、`PREADY` 控制。SoC 的 CPU 透過 APB 讀寫 bridge 的暫存器 (ATU 視窗、`CTRL`、`INT_STATUS`…)。這個 bridge 的 `PREADY` 恆為 1、`PSLVERR` 恆為 0，所以每筆剛好兩拍。詳見 [A1](#a1-暫存器apb-與-atu-初始化)。
+
+<a id="g-apb-phase"></a>
+**SETUP / ACCESS phase**：APB 每筆傳輸至少兩拍。SETUP (`PSEL=1`、`PENABLE=0`) 只有一拍，放好位址與資料；ACCESS (`PSEL=1`、`PENABLE=1`) 在 `PREADY=1` 那一拍完成。這個 bridge 的寫入在 ACCESS 那一拍結束的 edge 生效，讀取的 `PRDATA` 在 SETUP 結束的 edge 就載入。詳見 [A1](#a1-暫存器apb-與-atu-初始化) 例 1。
+
+<a id="g-pstrb"></a>
+**PSTRB**：APB4 寫入的 byte strobe，每個 byte 一個 bit，1 才寫入那個 byte；讀取時必須是 0。這個 bridge 的 W1C 清除也受 `PSTRB` 遮罩。詳見 [A1](#a1-暫存器apb-與-atu-初始化) 例 5。
+
+<a id="g-w1c"></a>
+**W1C / W1S / sticky**：暫存器位元的存取型別。W1C (Write-1-to-Clear) 寫 1 清除、寫 0 不變；W1S 在這份設計裡指「寫 1 觸發一次動作、讀回 0」(例如 `CTRL.CNT_CLR`)；sticky 是事件發生後一直保持 1，直到軟體清掉。`INT_STATUS` 是 sticky + W1C，同一拍「事件要設」和「軟體要清」時設定優先。詳見 [A1](#a1-暫存器apb-與-atu-初始化)。
+
+<a id="g-status"></a>
+**STATUS** (0x00C)：唯讀暫存器，把 TL 的 `link_up`、`cfg_mem_en`、`cfg_bus_master_en`、`cfg_mps`、`cfg_completer_id` 原樣讀出來，再加上 bridge 兩個方向是否閒置 (`OB_IDLE` / `IB_IDLE`)。SoC 軟體初始化時先等 `LINK_UP`、`MEM_EN`、`BUS_MASTER_EN` 都是 1。詳見 [A1](#a1-暫存器apb-與-atu-初始化) 例 1。
+
+<a id="g-ob-ib-en"></a>
+**CTRL.OB_EN / CTRL.IB_EN**：bridge 兩個方向的總開關，reset 後都是 0，初始化的最後一步才打開。`OB_EN=0` 時 S_AXI 的交易一律 SLVERR；`IB_EN=0` 時 Host 對 BAR0 的寫入被丟掉、讀取拿到 `IB_ERR_RDATA`，並設 `INT_STATUS.IB_DISABLED`。詳見 [A1](#a1-暫存器apb-與-atu-初始化)。
+
+<a id="g-ctrl-mrrs"></a>
+**CTRL.MRRS**：bridge 自己的 MRRS 暫存器 (`CTRL` bit[10:8]，編碼同 PCIe：`000`=128B … `101`=4096B)。Stage 1 的 TL 沒有把 Host 設定的 MRRS 輸出 (G-06)，所以由 SoC 軟體設成不大於 Host 的值 (UVM 環境設 `010` = 512B)；bridge 在 AR 握手時取樣，用它把讀取切成 MRd。詳見 [A1](#a1-暫存器apb-與-atu-初始化)、[A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r)。
+
+<a id="g-int-status-irq"></a>
+**INT_STATUS / INT_ENABLE / irq**：`INT_STATUS` (0x010) 有 22 個 sticky、W1C 的事件位元 (link up / down、各種錯誤)；`INT_ENABLE` (0x014) 選哪些位元可以觸發中斷；`irq = |(INT_STATUS & INT_ENABLE)`，是給 SoC 本地 CPU 的 level、active-high 中斷，不是 PCIe 的 MSI / INTx。詳見 [A1](#a1-暫存器apb-與-atu-初始化)、[A6](#a6-錯誤回報-decerr--slverr-int_status-irq)。
+
+<a id="g-ob-err"></a>
+**OB_ERR_ADDR / OB_ERR_INFO** (inbound 是 `IB_ERR_ADDR` / `IB_ERR_INFO`)：只記錄第一個錯誤。Outbound 記出錯的 S_AXI 位址 (讀取是出錯那一段的起始位址，不一定是 `ARADDR`)、讀或寫、錯誤碼 (`CODE`) 與 AXI ID；inbound 記出錯的 M_AXI 位址、讀或寫，以及 M_AXI 回的 response (沒有 `CODE` 和 ID)。`VALID=1` 期間之後的錯誤不會覆蓋，軟體對 `VALID` 寫 1 (W1C) 解鎖後才記下一個。詳見 [A6](#a6-錯誤回報-decerr--slverr-int_status-irq)。
+
+<a id="g-ib-base"></a>
+**IB_BASE** (0x028)：Inbound 位址轉換的 base。M_AXI 位址 = `{IB_BASE[31:12], BAR0 offset[11:0]}`；UVM 環境設 `0x4000_0000`，所以 BAR0 offset `0x204` 變成 M_AXI 位址 `0x4000_0204`。詳見 [A4](#a4-inbound-host-存取-bar0---m_axi)。
+
+<a id="g-ib-err-rdata"></a>
+**IB_ERR_RDATA** (0x02C)：Inbound 讀取出錯 (M_AXI 回非 OKAY) 或 `IB_EN=0` 時回給 Host 的資料，預設 `FFFF_FFFF`。TL 的 target 介面不能回 CA，所以 CplD 的 Status 仍然是 SC，只是資料換成這個值。詳見 [A4](#a4-inbound-host-存取-bar0---m_axi)、[A6](#a6-錯誤回報-decerr--slverr-int_status-irq)。
+
+### 位址轉換
+
+<a id="g-atu"></a>
+**ATU** (Address Translation Unit，位址轉換單元)：把 32 bit SoC 位址裡的幾段「視窗」對應到 64 bit PCIe 位址。這個 bridge 有 4 個視窗 (`ATU_NUM`)，以 4KB 為單位，多個視窗同時命中時編號小的優先；沒有任何視窗命中叫 ATU miss，回 DECERR、不送 TLP。轉換後位址高 32 bit 不是 0 時，TL 用 4DW header。詳見 [A1](#a1-暫存器apb-與-atu-初始化)。
+
+### Bridge 的行為
+
+<a id="g-segment"></a>
+**段 / WSTRB 切段** (segment)：bridge 把一個 AXI burst 切成的一塊，每段將來就是一個 TLP。寫入依 WSTRB 的五種分類 (FULL / HEAD / TAIL / SPARSE / ZERO) 和 MPS 切段，每段一個 MWr；讀取依 `CTRL.MRRS` 切段，每段一個 MRd，記在 segment table (最多 8 段)。詳見 [A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)、[A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r)。
+
+<a id="g-store-forward"></a>
+**store-and-forward**：先把一整包收齊才往下送。Bridge 等一段的 W 全部進了 buffer 才發 `req_valid`；TL 等一個 MWr 的 payload 全部到齊才送上 link，收 CplD 也是整包收完才交給 bridge。所以波形上會看到一段固定的延遲。詳見 [A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)。
+
+<a id="g-early-b"></a>
+**Early B**：寫入 burst 的最後一段交給 TL (最後一段的 `wd_last` 握手) 就回 B，不等 MWr 上 link，更不等 Host 寫入。因為 MWr 是 Posted，晚回也拿不到 Host 的任何資訊，而且之後經過同一個 bridge 的讀取一定排在 MWr 後面。代價：`BRESP=OKAY` 只代表「已在 TL 排隊」，B 之後若 link down，MWr 可能被 TL 清掉而 AXI 端不知道 (唯一線索是 `INT_STATUS.LINK_DOWN`)；`AWCACHE` 是 non-bufferable 的寫入也一樣提早回。詳見 [A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)、[A5](#a5-ordering-與-flush-read)、[A7](#a7-link-down-與-bus-master-enable)。
+
+<a id="g-flush-read"></a>
+**flush read**：寫完之後，經過同一個 bridge 對同一個目標做一次讀取，等資料回來。MRd 不會越過前面的 MWr，所以讀取完成就代表前面的寫入都已被 Host 處理 (有點像寄掛號信要等回執)。要用別的路徑 (例如 GPIO) 通知 Host「資料好了」之前，先做這一步。詳見 [A5](#a5-ordering-與-flush-read)。
+
+<a id="g-reorder-buffer"></a>
+**reorder buffer**：Outbound 讀取用來放 CplD 資料的 buffer (`OB_RBUF_DW` = 512 DW)。每段在送 MRd 之前就先預留好位置，CplD 不論先後都依 Tag 寫到對的位置，R 再依 AR 順序讀出。因為資料一定有地方放，bridge 的 `cpl_ready` 恆為 1，不會擋住 TL 的 RX。詳見 [A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r)。
+
+<a id="g-tag-map"></a>
+**tag map**：bridge 內部 32 項的表，MRd 握手時記下「這個 Tag 屬於哪一段」，收到該 Tag 的最後一個 CplD、Completion Timeout 或 link down 時清掉。CplD 回來時靠它找回是哪一段。詳見 [A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r)。
+
+<a id="g-hol"></a>
+**head-of-line blocking**：排在最前面的一筆卡住，後面已經準備好的也全部跟著等 (像收費站第一台車找不到零錢)。這個 bridge 的 R 一律依 AR 順序，所以最前面的讀取在等 Completion 或等逾時的時候，後面讀取的資料就算到了也要等。詳見 [A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r)、[A6](#a6-錯誤回報-decerr--slverr-int_status-irq)。
+
+<a id="g-ib-1"></a>
+**規則 IB-1**：Inbound 的讀取 (一個 chunk 的 `tgt_rd`) 要等「它出現時已經被接受的所有寫入」都收到 B，才發 AR。AXI 的讀寫 channel 之間沒有順序，這樣才能保證 PCIe 的「MRd 不越過 MWr」，Host 先寫後讀一定讀到新值。詳見 [A4](#a4-inbound-host-存取-bar0---m_axi)。
+
+<a id="g-ib-max"></a>
+**IB_WR_MAX / IB_RD_MAX**：Inbound 同時 outstanding 的 M_AXI 寫入 / 讀取上限，預設 1 / 8。寫入只放 1 筆，是因為 AXI 不保證打到不同 slave 的寫入的生效順序，每筆等 B 才發下一筆，才符合 PCIe「Posted 不越過 Posted」。詳見 [A4](#a4-inbound-host-存取-bar0---m_axi)。
+
+<a id="g-link-fell"></a>
+**link_fell / kill_cnt**：寫入路徑的記帳。一個 burst 從 AW 被接受到產生 B 之間，只要 `link_up` 曾經是 0，這個 burst 就回 SLVERR、還沒送的段全部丟掉 (flush)。實作上用 `kill_cnt` 記「最舊的幾個 burst 要失敗」。詳見 [A7](#a7-link-down-與-bus-master-enable)。
+
+<a id="g-doc-ids"></a>
+**D-xx / G-xx 等編號**：課文引用設計文件條目的編號。D-xx 是 [stage2_axi_bridge.md](stage2_axi_bridge.md#14-開放決策) 第 14 節的開放決策 (例如 D-04：R 不亂序)，G-xx 是 [architecture.md](architecture.md#10-spec-gaps--規格差異) 列的 TL 規格差異 (例如 G-06：TL 沒有輸出 MRRS)；W-x、RD-x、R-x、TB-x、IB-a 這類是 stage2 文件附錄 C 的實作條目，O-xx 是第 8 節 ordering 分析表的條目，AX-xx 是測試清單 (12.7 節) 的編號；IB-1 則是第 7 節的規則 (見 [規則 IB-1](#g-ib-1))。
+
+### PCIe 名詞
+
+下面這些 PCIe 名詞在 Stage 1 指南 ([learning_guide.md](learning_guide.md)) 的名詞速查裡有定義，這裡不重複。課文裡每一課第一次出現時，直接連到 Stage 1 的定義。
+
+- 角色與分層：[RC (Root Complex)](learning_guide.md#g-rc)、[EP (Endpoint)](learning_guide.md#g-ep)、[TL (Transaction Layer)](learning_guide.md#g-tl)、[Data Link Layer](learning_guide.md#g-dll)、[Requester / Completer](learning_guide.md#g-requester-completer)、[link up / link down](learning_guide.md#g-link-up)、[Gen / lane](learning_guide.md#g-gen)
+- TLP 與欄位：[TLP](learning_guide.md#g-tlp)、[DW](learning_guide.md#g-dw)、[header (3DW / 4DW)](learning_guide.md#g-header)、[Fmt / Type](learning_guide.md#g-fmt-type)、[Length](learning_guide.md#g-length)、[First / Last DW BE](learning_guide.md#g-be)、[Byte Count](learning_guide.md#g-byte-count)、[Lower Address](learning_guide.md#g-lower-address)、[Tag](learning_guide.md#g-tag)、[Requester ID / Completer ID (BDF)](learning_guide.md#g-bdf)、[sop / eop 與 valid / ready](learning_guide.md#g-sop-eop)
+- 交易種類：[Posted (P)](learning_guide.md#g-posted)、[Non-Posted (NP)](learning_guide.md#g-non-posted)、[Cpl / CplD](learning_guide.md#g-cpl)、[MWr](learning_guide.md#g-mwr)、[MRd](learning_guide.md#g-mrd)、[CfgRd0 / CfgWr0](learning_guide.md#g-cfg)
+- 設定與列舉：[Configuration Space](learning_guide.md#g-config-space)、[Enumeration (列舉)](learning_guide.md#g-enumeration)、[ECAM](learning_guide.md#g-ecam)、[BAR](learning_guide.md#g-bar)、[Command register / BME](learning_guide.md#g-command)、[Device Control](learning_guide.md#g-devctl)、[MPS](learning_guide.md#g-mps)、[MRRS](learning_guide.md#g-mrrs)、[RCB](learning_guide.md#g-rcb)
+- 流量控制與順序：[Flow control credit](learning_guide.md#g-credit)、[Ordering 規則](learning_guide.md#g-ordering)
+- 錯誤：[Completion Status (SC / UR / CA)](learning_guide.md#g-cpl-status)、[UR](learning_guide.md#g-ur)、[CA](learning_guide.md#g-ca)、[Malformed](learning_guide.md#g-malformed)、[Poisoned](learning_guide.md#g-poisoned)、[Unexpected Completion](learning_guide.md#g-unexp-cpl)、[Completion Timeout (CTO)](learning_guide.md#g-cto)
 
 ## 驗證環境長什麼樣子
 
@@ -122,10 +268,10 @@ Stage 1 的指南帶你從波形看懂 PCIe Transaction Layer (TL)。Stage 2 在
 
 各條路徑：
 
-- **Outbound 寫 (S_AXI AW/W → MWr，B 回給 master)**：`u_ob_wr` 在 AW 握手那一拍用 `u_atu_wr` 查表轉換位址，收 W beat 時依 WSTRB 與 MPS 切成一段一段 (每段將來是一個 MWr)，段的描述 (`ws_*`) 交給 `u_ob_arb`。`u_ob_arb` 把它變成 Stage 1 的 `req_*` / `wd_*` 送進 `u_tl`。B 在該 burst 最後一段交給 TL 之後就回 (Early B)，不等 TLP 上 link。見 [A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)。
+- **Outbound 寫 (S_AXI AW/W → MWr，B 回給 master)**：`u_ob_wr` 在 AW 握手那一拍用 `u_atu_wr` 查表轉換位址，收 W [beat](#g-beat) 時依 WSTRB 與 MPS 切成一段一段 (每段將來是一個 MWr)，段的描述 (`ws_*`) 交給 `u_ob_arb`。`u_ob_arb` 把它變成 Stage 1 的 `req_*` / `wd_*` 送進 `u_tl`。B 在該 burst 最後一段交給 TL 之後就回 (Early B)，不等 TLP 上 link。見 [A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)。
 - **Outbound 讀 (S_AXI AR → MRd，CplD → R)**：`u_ob_rd` 在 AR 握手那一拍用 `u_atu_rd` 查表，依 `CTRL.MRRS` 切成數個 MRd (`rs_*`)，同樣經 `u_ob_arb` 送進 TL。回來的 completion (`cpl_*`) 依 Tag 放進 reorder buffer，R 一律依 AR 接受的順序送出；逾時 (`cto_*`) 變成 `SLVERR`。見 [A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r)。
 - **仲裁 (`u_ob_arb`)**：TL 的 `req_*` 一次只能送一筆，寫段與讀段同時在等時交替送，避免互相餓死。
-- **Inbound (Host 存取 BAR0 → M_AXI)**：TL 的 target 介面 (`tgt_*`) 每次給一個 DW。`u_ib` 把 BAR0 offset 加上 `IB_BASE` 變成 SoC 位址，每個 DW 發一筆單拍 AXI 交易，讀回的資料再交還 TL 組 CplD。見 [A4](#a4-inbound-host-存取-bar0---m_axi)。
+- **Inbound (Host 存取 BAR0 → M_AXI)**：TL 的 target 介面 (`tgt_*`) 每次給一個 [DW](learning_guide.md#g-dw)。`u_ib` 把 BAR0 offset 加上 `IB_BASE` 變成 SoC 位址，每個 DW 發一筆單拍 AXI 交易，讀回的資料再交還 TL 組 CplD。見 [A4](#a4-inbound-host-存取-bar0---m_axi)。
 - **暫存器 (`u_regs`)**：APB slave。提供控制 (`CTRL`)、ATU 視窗、`IB_BASE` 等設定給各子模組，收集各子模組的錯誤事件與 TL 的 `err_*` 成 `INT_STATUS`，產生 `irq`；`STATUS` 直接反映 TL 的 `cfg_*` 與 `link_up`。見 [A1](#a1-暫存器apb-與-atu-初始化)、[A6](#a6-錯誤回報-decerr--slverr-int_status-irq)。
 - **Link 側 (`tx_*`、`rx_*`、`fc_*`、`link_up`) 與 `cfg_*` / `err_*`** 由頂層 port 直接接到 `u_tl`，bridge 不經手。所以 link 上看到的 TLP 和 Stage 1 完全同一種格式。
 
@@ -138,7 +284,7 @@ Stage 1 的指南帶你從波形看懂 PCIe Transaction Layer (TL)。Stage 2 在
 | "Clock / reset / link / irq" | `clk`、`rst_n`、`link_up`、`irq` | 每一課都開。找 reset 放開、link up 的時間；A6 看 `irq`，A7 看 `link_up` 掉下 |
 | "1 S_AXI write: AW / W / B" | `aw*` (含 `awcache`、`awprot`)、`w*`、`b*` | A2：一個寫入 burst 的三個 channel；A1：AW 握手那一拍的位址轉換；A6、A7：`bresp` |
 | "1b Outbound write internals (segments, link_fell)" | `u_ob_wr` 的 `seg_cnt`、`inflight`、`kill_cnt`、`failed`、`hd_fail` | A2：還有幾段在排隊；A7：burst 進行中 link 曾掉下 (`link_fell`) 的記帳 |
-| "2 req + wd (bridge -> TL requester)" | `req_*`、`wd_*`、`u_requester` 的 `p_pending`、`p_valid` | A2、A3：bridge 切好的段以 Stage 1 的 requester 介面送進 TL (對照 [L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理)) |
+| "2 req + wd (bridge -> TL requester)" | `req_*`、`wd_*`、`u_requester` 的 `p_pending`、`p_valid` | A2、A3：bridge 切好的段以 Stage 1 的 [requester](learning_guide.md#g-requester-completer) 介面送進 TL (對照 [L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理)) |
 | "3 Link TX (DUT -> RC)" | `tx_*`、`u_tx` 的 `sel_np`、`cpl_p_ahead` | 解 MWr / MRd / CplD 的 header；A5 看 posted 與 non-posted 的先後 |
 | "4 Link RX (RC -> DUT)" | `rx_*` | Host 送來的 CplD ([A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r))、對 BAR0 的 MWr / MRd ([A4](#a4-inbound-host-存取-bar0---m_axi)) |
 | "5 cpl / cto (TL requester -> bridge)" | `cpl_*`、`cto_*`、`u_ob_rd` 的 `exp_bc`、`exp_la`、`rb_used`、`u_requester` 的 `rsv_total` | A3：completion 交給 bridge、Byte Count / Lower Address 的檢查、reorder buffer 佔用量；A6：completion timeout |
@@ -146,7 +292,7 @@ Stage 1 的指南帶你從波形看懂 PCIe Transaction Layer (TL)。Stage 2 在
 | "7 Inbound: TL target (BAR0) side" | `tgt_if` 的 `wr_*`、`rd_*`、`rdata*`，`u_ib` 的 `wr_out`、`wr_ahead`、`rd_out`、`sq_head_syn` | A4、A5：Host 對 BAR0 的每一個 DW；讀取等待較早的寫入 |
 | "8 M_AXI write" | M_AXI 的 `aw*`、`w*`、`b*` | A4：bridge 發出的單拍寫入、`awprot` / `awcache` |
 | "9 M_AXI read" | M_AXI 的 `ar*`、`r*` | A4：bridge 發出的單拍讀取 |
-| "10 APB / interrupts" | `psel`、`penable`、`pwrite`、`paddr`、`pprot`、`pwdata`、`pstrb`、`pready`、`prdata`、`pslverr`、`u_regs` 的 `int_status_q`、`int_enable_q` | A1：APB 傳輸與暫存器初始化；A6：`INT_STATUS` 的設定與 W1C 清除 |
+| "10 APB / interrupts" | `psel`、`penable`、`pwrite`、`paddr`、`pprot`、`pwdata`、[`pstrb`](#g-pstrb)、`pready`、`prdata`、`pslverr`、`u_regs` 的 `int_status_q`、`int_enable_q` | A1：APB 傳輸與暫存器初始化；A6：`INT_STATUS` 的設定與 W1C 清除 |
 | "11 TL errors / configuration" | `tgt_if` 的 `err_*` 與 `cfg_mem_en`、`cfg_bus_master_en`、`cfg_completer_id`、`cfg_mps` | A1：列舉後 TL 的設定 (和 `STATUS` 對照)；A6：TL 的錯誤脈衝；A7：BME |
 
 `.rc` 沒有放 ATU 與暫存器的內部值。A1 會告訴你要手動加哪些 (`dut/u_regs`、`dut/u_atu_wr`、`dut/u_ob_wr` 底下)。`tb_axi_top` 用 `$fsdbDumpvars(0, tb_axi_top, "+all")` dump 全部訊號，所以這些內部訊號都在 fsdb 裡。
@@ -170,22 +316,22 @@ Stage 1 的指南帶你從波形看懂 PCIe Transaction Layer (TL)。Stage 2 在
 **Burst**：
 - `AxBURST`：`00` FIXED (每拍同一個位址)、`01` INCR (位址遞增)、`10` WRAP (到邊界繞回)。這個 bridge 只支援 INCR，FIXED 和 WRAP 回 `SLVERR` ([A6](#a6-錯誤回報-decerr--slverr-int_status-irq))。
 - `AxLEN` = beat 數 − 1。AXI4 的 INCR 最多 256 拍；FIXED 最多 16 拍；WRAP 只能 2、4、8、16 拍。
-- `AxSIZE`：每拍的 byte 數 = 2^`AxSIZE`，不能超過資料寬度。這個 bridge 是 32-bit，所以 `AxSIZE` 最大是 2；`AxSIZE` < 2 (narrow) 只支援單拍。
-- 一個 burst 不可以跨過 4KB 邊界 (PCIe 的 Memory 請求也有同樣的規定)。
+- `AxSIZE`：每拍的 byte 數 = 2^`AxSIZE`，不能超過資料寬度。這個 bridge 是 32-bit，所以 `AxSIZE` 最大是 2；`AxSIZE` < 2 ([narrow](#g-narrow)) 只支援單拍。
+- 一個 burst 不可以跨過 [4KB](#g-4kb-boundary) 邊界 (PCIe 的 Memory 請求也有同樣的規定)。
 - 起始位址可以不對齊；INCR burst 的第 k 拍 (k ≥ 1) 位於「對齊後的起始位址 + k × 2^`AxSIZE`」，第一拍只有從起始位址那個 byte 開始、到該拍對齊邊界為止的 lane 有效。
 
 **WSTRB**：每個 byte lane 一個 bit，`wstrb[i]` 對應 `wdata[8i+7:8i]`。1 = 這個 byte 要寫。在該拍有效的 lane 範圍內，master 可以把任何 lane 的 strobe 設成 0 (所以一拍裡的 strobe 可以是 `0101` 這種不連續的樣式)；有效範圍外的 lane 必須是 0。
 
-**ID 與順序**：同一個 ID 的交易，response 要依發出的順序回來；不同 ID 之間可以亂序。這個 bridge 比規格更嚴格：B 依 AW 的順序、R 依 AR 的順序，不同 ID 之間也不亂序 ([A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r) 的 D-04)。
+**ID 與順序**：同一個 ID 的交易，response 要依發出的順序回來；不同 ID 之間可以亂序。這個 bridge 比規格更嚴格：B 依 AW 的順序、R 依 AR 的順序，不同 ID 之間也不亂序 ([A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r) 的 [D-04](#g-doc-ids))。
 
 **xRESP 的編碼與這個 bridge 的用法**
 
 | 值 | 名稱 | AXI 的意思 | 這個 bridge 什麼時候回 |
 |---|---|---|---|
-| `00` | OKAY | 正常完成 (exclusive access 不支援時也回 OKAY) | 正常的寫入 / 讀取。寫入是 Early B：TLP 還在 TL 裡排隊時就回 OKAY ([A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)) |
+| `00` | OKAY | 正常完成 ([exclusive access](#g-exclusive) 不支援時也回 OKAY) | 正常的寫入 / 讀取。寫入是 Early B：TLP 還在 TL 裡排隊時就回 OKAY ([A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b)) |
 | `01` | EXOKAY | exclusive access 成功 | 永遠不回 (`AxLOCK` 被忽略，當一般交易處理) |
-| `10` | SLVERR | 交易到了 slave，但 slave 回報錯誤 | 不支援的 burst (FIXED、WRAP、多拍 narrow、`AxSIZE` > 2)、`CTRL.OB_EN = 0`、跨 4KB、送 TLP 時 link down 或 BME = 0；讀取另外有 completion 為 CA / CRS、poisoned、completion timeout、link down 中斷、Byte Count / Lower Address 不符 ([A6](#a6-錯誤回報-decerr--slverr-int_status-irq)、[A7](#a7-link-down-與-bus-master-enable)) |
-| `11` | DECERR | 位址解碼錯誤，這個位址沒有 slave (通常由 interconnect 的 default slave 產生) | ATU 沒有任何視窗命中；讀取的 completion 為 UR 或保留的 status ([A6](#a6-錯誤回報-decerr--slverr-int_status-irq)) |
+| `10` | SLVERR | 交易到了 slave，但 slave 回報錯誤 | 不支援的 burst (FIXED、WRAP、多拍 narrow、`AxSIZE` > 2)、`CTRL.OB_EN = 0`、跨 4KB、送 TLP 時 link down 或 BME = 0；讀取另外有 completion 為 [CA](learning_guide.md#g-ca) / [CRS](learning_guide.md#g-cpl-status)、[poisoned](learning_guide.md#g-poisoned)、completion timeout、link down 中斷、Byte Count / Lower Address 不符 ([A6](#a6-錯誤回報-decerr--slverr-int_status-irq)、[A7](#a7-link-down-與-bus-master-enable)) |
+| `11` | DECERR | 位址解碼錯誤，這個位址沒有 slave (通常由 interconnect 的 default slave 產生) | ATU 沒有任何視窗命中；讀取的 completion 為 [UR](learning_guide.md#g-ur) 或保留的 status ([A6](#a6-錯誤回報-decerr--slverr-int_status-irq)) |
 
 寫入的 `BRESP` 一個 burst 一個；讀取的 `RRESP` 每一拍各自有效，同一個 burst 裡可以有的拍 OKAY、有的拍 SLVERR。不論 response 是什麼，讀取都一定回滿 `arlen+1` 拍 (AXI 沒有提早結束 burst 的機制)。
 
@@ -204,11 +350,11 @@ Stage 1 的指南帶你從波形看懂 PCIe Transaction Layer (TL)。Stage 2 在
 ## A1. 暫存器、APB 與 ATU 初始化
 
 **目標**:
-- 在波形上看懂一筆 APB 讀取和寫入：SETUP / ACCESS 兩個 phase，`prdata` 在哪一拍準備好，暫存器在哪一個 edge 被寫入。
-- 認識 bridge 的暫存器表：reset 值、RO / RW / W1C / W1S、`pstrb` 逐 byte 寫入、唯讀的低位元。
-- 看懂 4 個 ATU 視窗怎麼設定，並在 AW 握手那一拍看到一個真實的 AXI 位址被 `u_atu_wr` 轉成 64-bit PCIe 位址，再一路變成 link 上 MWr 的 3DW 或 4DW header。
-- 從 `STATUS` 讀到 TL 的 `cfg_*` (link、MSE、BME、MPS、Completer ID)，把它和 Stage 1 [L1](learning_guide.md#l1-configuration-與-enumeration) 的列舉連起來。
-- 知道 `CTRL.MRRS` 為什麼存在 (G-06、D-01)，以及它在哪裡被使用、怎麼被檢查。
+- 在波形上看懂一筆 [APB](#g-apb) 讀取和寫入：[SETUP](#g-apb-phase) / ACCESS 兩個 phase，`prdata` 在哪一拍準備好，暫存器在哪一個 edge 被寫入。
+- 認識 bridge 的暫存器表：reset 值、RO / RW / [W1C](#g-w1c) / W1S、[`pstrb`](#g-pstrb) 逐 byte 寫入、唯讀的低位元。
+- 看懂 4 個 [ATU](#g-atu) 視窗怎麼設定，並在 [AW](#g-axi-channels) [握手](#g-handshake)那一拍看到一個真實的 [AXI](#g-axi4) 位址被 `u_atu_wr` 轉成 64-bit PCIe 位址，再一路變成 link 上 [MWr](learning_guide.md#g-mwr) 的 [3DW](learning_guide.md#g-header) 或 4DW header。
+- 從 [`STATUS`](#g-status) 讀到 [TL](learning_guide.md#g-tl) 的 `cfg_*` (link、[MSE](learning_guide.md#g-command)、BME、[MPS](learning_guide.md#g-mps)、[Completer ID](learning_guide.md#g-bdf))，把它和 Stage 1 [L1](learning_guide.md#l1-configuration-與-enumeration) 的[列舉](learning_guide.md#g-enumeration)連起來。
+- 知道 [`CTRL.MRRS`](#g-ctrl-mrrs) 為什麼存在 ([G-06](#g-doc-ids)、D-01)，以及它在哪裡被使用、怎麼被檢查。
 
 **跑法**:
 ```tcsh
@@ -226,24 +372,24 @@ make -f Makefile.axi verdi TEST=pcie_axi_wr_smoke_test SEED=1
 找時間點：`[ENUM] enumeration done` 那一行之後 APB 才開始動 (Verilator：1026 ns)。`pcie_axi_reg_test` 先做 1200 多筆 reset 值 / walking 1、0 / `pstrb` 檢查，最後才做初始化，所以 `[AXI_INIT]` 在很後面 (Verilator：12454 ns)；`pcie_axi_wr_smoke_test` 一列舉完就初始化，`[AXI_INIT]` 在 1322 ns。`[REG_CHK]` 在結尾印出 APB 寫入 / 讀取的總數與比對錯誤數 (reg_test：寫 663、讀 609、錯誤 0)。用 `VERB=UVM_HIGH` 時每一筆 APB 傳輸都有一行 `[APB_MON] APB WR 0x12c <- 20000000 strb=1111`，時間是 ACCESS phase 完成的那一拍。
 
 **先開哪些 Verdi 群組**:
-- "Clock / reset / link / irq": `link_up`、`irq`。
+- "Clock / reset / link / irq": [`link_up`](learning_guide.md#g-link-up)、[`irq`](#g-int-status-irq)。
 - "10 APB / interrupts": 全部。`int_status_q`、`int_enable_q` 是 `u_regs` 內部的暫存器。
 - "11 TL errors / configuration": `cfg_mem_en`、`cfg_bus_master_en`、`cfg_completer_id`、`cfg_mps`，和 `STATUS` 讀回的值對照。
-- "1 S_AXI write: AW / W / B": `awvalid`、`awready`、`awid`、`awaddr` (例 4 的位址轉換)。
+- "1 S_AXI write: AW / W / B": `awvalid`、`awready`、[`awid`](#g-axi-id)、`awaddr` (例 4 的位址轉換)。
 - "3 Link TX (DUT -> RC)": `tx_sop`、`tx_data` (例 4 的 MWr header)。
 - 手動加入 `dut/u_regs` 的 `apb_rd_setup`、`apb_wr`、`rd_mux`、`ob_en_q`、`ib_en_q`、`mrrs_q`、`atu_en_q`、`atu_base_q`、`atu_limit_q`、`atu_plo_q`、`atu_phi_q`、`ib_base_q`、`int_set`、`int_clr`。`atu_*_q` 是 packed 二維陣列 (`[3:0][19:0]` 等)，在 nWave 上是一整條 80 bit (`atu_base_q`、`atu_limit_q`、`atu_plo_q`) 或 128 bit (`atu_phi_q`) 的值，展開後才看得到各視窗。
 - 手動加入 `dut/u_atu_wr` 的 `addr`、`w_hit`、`hit`、`hit_idx`、`pcie_addr`，以及 `dut/u_ob_wr` 的 `aw_fire`、`aw_rej`、`stg_pcie`、`stg_mps_dw`。
 
 ### 背景
 
-**為什麼 bridge 需要自己的暫存器**：PCIe 那一側的設定 (BAR0、MPS、BME) 由 Host 透過 Configuration Request 寫進 TL 的 config space (Stage 1 [L1](learning_guide.md#l1-configuration-與-enumeration))。但 SoC 這一側還有 Host 看不到、也不該由 Host 決定的事：SoC 位址的哪一段要轉到 PCIe 的哪裡 (ATU)、Host 存取 BAR0 時要打到 SoC 的哪裡 (`IB_BASE`)、要不要讓 AXI 交易通過 (`OB_EN` / `IB_EN`)、錯誤發生時要不要發 interrupt。這些由 SoC 自己的 CPU 透過 APB 設定。APB 是 SoC 裡最常見的低速設定匯流排，沒有獨立 channel，暫存器區塊只需要一個位址解碼器。
+**為什麼 bridge 需要自己的暫存器**：PCIe 那一側的設定 ([BAR0](learning_guide.md#g-bar)、MPS、BME) 由 [Host](learning_guide.md#g-rc) 透過 [Configuration Request](learning_guide.md#g-cfg) 寫進 TL 的 [config space](learning_guide.md#g-config-space) (Stage 1 [L1](learning_guide.md#l1-configuration-與-enumeration))。但 [SoC](#g-soc-noc) 這一側還有 Host 看不到、也不該由 Host 決定的事：SoC 位址的哪一段要轉到 PCIe 的哪裡 (ATU)、Host 存取 BAR0 時要打到 SoC 的哪裡 ([`IB_BASE`](#g-ib-base))、要不要讓 AXI 交易通過 ([`OB_EN`](#g-ob-ib-en) / `IB_EN`)、錯誤發生時要不要發 interrupt。這些由 SoC 自己的 CPU 透過 APB 設定。APB 是 SoC 裡最常見的低速設定匯流排，沒有獨立 channel，暫存器區塊只需要一個位址解碼器。
 
-**這個 bridge 的 APB slave** (`pcie_axi_regs`，附錄 C 的 R-1)：
+**這個 bridge 的 APB [slave](#g-s-axi-m-axi)** (`pcie_axi_regs`，附錄 C 的 R-1)：
 - `pready` 恆為 1，`pslverr` 恆為 0，所以每筆傳輸剛好兩拍。未定義的 offset 讀 0、寫入無效，不回錯誤。
 - **寫入**在 ACCESS phase 那一拍生效：`apb_wr = psel && penable && pwrite`，暫存器在這一拍結束的 edge 更新。
 - **讀取**的 `prdata` 是一個 flop，在 SETUP phase 那一拍 (`apb_rd_setup = psel && !penable && !pwrite`) 結束的 edge 載入，整個 ACCESS phase 保持穩定。讀到的是 SETUP 那一拍的暫存器值。這樣 `prdata` 直接由 flop 驅動，沒有從 `paddr` 到 `prdata` 的組合路徑。
 - `pstrb` 逐 byte 決定哪些 byte 要寫：寫入的結果 = `(舊值 & ~(可寫遮罩 & byte 遮罩)) | (新值 & 可寫遮罩 & byte 遮罩)`。唯讀 (RO) 的位元不論寫什麼都不變。
-- `paddr` 只有 12 bit，bit[1:0] 被忽略 (一律以 DW 對齊)。
+- `paddr` 只有 12 bit，bit[1:0] 被忽略 (一律以 [DW](learning_guide.md#g-dw) 對齊)。
 
 **暫存器表** (規格第 10 節；位址相對於 bridge 的 base)：
 
@@ -251,19 +397,19 @@ make -f Makefile.axi verdi TEST=pcie_axi_wr_smoke_test SEED=1
 |---|---|---|---|---|---|
 | `0x000` | `ID` | 31:0 | RO | `5043_4158` | ASCII "PCAX" (`50`=P、`43`=C、`41`=A、`58`=X) |
 | `0x004` | `VERSION` | 31:0 | RO | `0002_0000` | Stage 2，版本 0 |
-| `0x008` | `CTRL` | `OB_EN` [0]、`IB_EN` [1]、`MRRS` [10:8]、`CNT_CLR` [31] | RW / RW / RW / W1S | 0 | `OB_EN=0` 時 S_AXI 一律 `SLVERR`；`IB_EN=0` 時 inbound 寫入丟棄、讀取回 `IB_ERR_RDATA`；`MRRS` 見下文；`CNT_CLR` 寫 1 清除所有計數器、讀回 0，而且要 `pstrb[3]=1` 才生效 |
+| `0x008` | `CTRL` | `OB_EN` [0]、`IB_EN` [1]、[`MRRS`](learning_guide.md#g-mrrs) [10:8]、`CNT_CLR` [31] | RW / RW / RW / W1S | 0 | `OB_EN=0` 時 S_AXI 一律 [`SLVERR`](#g-resp)；`IB_EN=0` 時 [inbound](#g-outbound-inbound) 寫入丟棄、讀取回 [`IB_ERR_RDATA`](#g-ib-err-rdata)；`MRRS` 見下文；`CNT_CLR` 寫 1 清除所有計數器、讀回 0，而且要 `pstrb[3]=1` 才生效 |
 | `0x00C` | `STATUS` | `LINK_UP` [0]、`MEM_EN` [1]、`BUS_MASTER_EN` [2]、`MPS` [6:4]、`OB_IDLE` [8]、`IB_IDLE` [9]、`COMPLETER_ID` [31:16] | RO | — | 直接反映 TL 的 `link_up`、`cfg_mem_en`、`cfg_bus_master_en`、`cfg_mps`、`cfg_completer_id`，以及 bridge 自己兩個方向是否閒置 |
 | `0x010` | `INT_STATUS` | 21:0 | W1C | 0 | Sticky 事件，寫 1 清除 (A6 詳述各位元) |
 | `0x014` | `INT_ENABLE` | 21:0 | RW | 0 | 1 = 該事件可以觸發 `irq` |
-| `0x018` / `0x01C` | `OB_ERR_ADDR` / `OB_ERR_INFO` | — | RO / `VALID` W1C | 0 | 第一個 outbound 錯誤的位址、方向、錯誤碼、AXI ID ([A6](#a6-錯誤回報-decerr--slverr-int_status-irq)) |
+| `0x018` / `0x01C` | [`OB_ERR_ADDR`](#g-ob-err) / `OB_ERR_INFO` | — | RO / `VALID` W1C | 0 | 第一個 outbound 錯誤的位址、方向、錯誤碼、AXI ID ([A6](#a6-錯誤回報-decerr--slverr-int_status-irq)) |
 | `0x020` / `0x024` | `IB_ERR_ADDR` / `IB_ERR_INFO` | — | RO / `VALID` W1C | 0 | 第一個 inbound 錯誤 ([A4](#a4-inbound-host-存取-bar0---m_axi)、[A6](#a6-錯誤回報-decerr--slverr-int_status-irq)) |
 | `0x028` | `IB_BASE` | 31:12 | RW | 0 | Inbound 轉換的 base。低 12 bit (= `BAR0_SIZE_LOG2`) RO 0 |
 | `0x02C` | `IB_ERR_RDATA` | 31:0 | RW | `FFFF_FFFF` | Inbound 讀取出錯或 `IB_EN=0` 時回給 Host 的資料 |
-| `0x030` | `IB_AXI_ATTR` | `PROT` [2:0]、`CACHE` [7:4] | RW | `PROT=010`、`CACHE=0000` | M_AXI 的 `AxPROT` / `AxCACHE`。預設 non-secure ([A4](#a4-inbound-host-存取-bar0---m_axi)) |
-| `0x040`～`0x05C` | `CNT_*` (8 個) | 31:0 | RO | 0 | 已回 B 的寫入 burst 數、已送出的 MWr 數、讀取 burst 數、MRd 數、收到的 completion 數、inbound 寫 / 讀數、錯誤 response 數 |
+| `0x030` | [`IB_AXI_ATTR`](#g-cache-prot) | `PROT` [2:0]、`CACHE` [7:4] | RW | `PROT=010`、`CACHE=0000` | M_AXI 的 `AxPROT` / `AxCACHE`。預設 non-secure ([A4](#a4-inbound-host-存取-bar0---m_axi)) |
+| `0x040`～`0x05C` | `CNT_*` (8 個) | 31:0 | RO | 0 | 已回 B 的寫入 [burst](#g-burst) 數、已送出的 MWr 數、讀取 burst 數、[MRd](learning_guide.md#g-mrd) 數、收到的 completion 數、inbound 寫 / 讀數、錯誤 response 數 |
 | `0x100 + 0x20×n` | `ATU_CTRL` | `EN` [0] | RW | 0 | 視窗 n 致能 |
 | `+0x04` | `ATU_AXI_BASE` | 31:12 | RW | 0 | 視窗起點 (SoC 位址)，低 12 bit RO 0 |
-| `+0x08` | `ATU_AXI_LIMIT` | 31:12 | RW | 0 | 視窗最後一個 4KB page (含)，低 12 bit **讀回 `FFF`** |
+| `+0x08` | `ATU_AXI_LIMIT` | 31:12 | RW | 0 | 視窗最後一個 [4KB](#g-4kb-boundary) page (含)，低 12 bit **讀回 `FFF`** |
 | `+0x0C` | `ATU_PCIE_BASE_LO` | 31:12 | RW | 0 | PCIe 位址 [31:12]，低 12 bit RO 0 |
 | `+0x10` | `ATU_PCIE_BASE_HI` | 31:0 | RW | 0 | PCIe 位址 [63:32] |
 
@@ -276,7 +422,7 @@ hit[n]    = EN[n] && (addr[31:12] >= AXI_BASE[n][31:12]) && (addr[31:12] <= AXI_
 pcie_addr = {PCIE_BASE[n][63:12] + (addr[31:12] - AXI_BASE[n][31:12]), addr[11:0]}
 ```
 
-- 多個視窗同時命中時，**編號最小的優先**。`AXI_LIMIT < AXI_BASE` 的視窗永遠不命中。沒有任何視窗命中就是 ATU miss：寫入回 `DECERR`、讀取每拍 `DECERR`，不產生任何 TLP ([A6](#a6-錯誤回報-decerr--slverr-int_status-irq))。
+- 多個視窗同時命中時，**編號最小的優先**。`AXI_LIMIT < AXI_BASE` 的視窗永遠不命中。沒有任何視窗命中就是 ATU miss：寫入回 `DECERR`、讀取每拍 `DECERR`，不產生任何 [TLP](learning_guide.md#g-tlp) ([A6](#a6-錯誤回報-decerr--slverr-int_status-irq))。
 - 寫入和讀取各有一份查表 (`u_atu_wr`、`u_atu_rd`)，共用同一組視窗暫存器。查表是純組合邏輯，在 AW / AR **握手那一拍**用 `awaddr` / `araddr` 查，轉換後的位址隨交易鎖存。之後改 ATU 暫存器不影響已經接受的交易。
 - 因為 `AXI_BASE`、`PCIE_BASE` 的低 12 bit 都是 0，轉換只換 page number、不動 page 內的 offset。AXI 規定 burst 不得跨 4KB，所以轉換後一定落在同一個 PCIe 4KB page 內，bridge 不需要另外做 PCIe 的 4KB 切割；命中判斷也只要看起始位址。
 - 轉換後的位址高 32 bit 不是 0 時，TL 自動送 4DW header；是 0 時送 3DW header (PCIe 規定 4GB 以下的位址要用 3DW 格式，見 Stage 1 [L2](learning_guide.md#l2-completer-rc-讀寫-bar0-mwr--mrd--cpld) 的 3DW / 4DW header)。
@@ -291,9 +437,9 @@ TB 的預設視窗 (`pcie_axi_cfg` 的建構子，所有 test 共用，VCS 上�
 | 2 | `9000_0000`～`9000_3FFF` | `0000_0000_4000_0000` | 16KB | 3DW |
 | 3 | `A000_0000`～`A0FF_FFFF` | `0000_0002_0000_0000` | 16MB | 4DW |
 
-**STATUS：從 SoC 這邊看 TL 的設定**：`STATUS` 把 TL 的 `cfg_*` 原樣讀出來。這些值是 Host 在列舉時寫進 config space 的 (Stage 1 [L1](learning_guide.md#l1-configuration-與-enumeration))：`MEM_EN` / `BUS_MASTER_EN` 來自 Command register (offset 0x04) 的 bit1 / bit2，`MPS` 是生效的 Max_Payload_Size (Device Control bit[7:5] 和 `MPS_SUPPORTED` 取小)，`COMPLETER_ID` 是 TL 從 CfgWr0 擷取的 `{Bus, Device, Function}`。SoC 軟體初始化時要先等 `LINK_UP`、`MEM_EN`、`BUS_MASTER_EN` 都是 1：BME=0 時 TL 不接受任何請求 (`req_ready=0`)，outbound 交易只會得到 `SLVERR` ([A7](#a7-link-down-與-bus-master-enable))。Outbound 寫入路徑在 AW 握手時取樣 `cfg_mps`，決定這個 burst 的 MWr 最長多長 ([A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b))。
+**STATUS：從 SoC 這邊看 TL 的設定**：`STATUS` 把 TL 的 `cfg_*` 原樣讀出來。這些值是 Host 在列舉時寫進 config space 的 (Stage 1 [L1](learning_guide.md#l1-configuration-與-enumeration))：`MEM_EN` / `BUS_MASTER_EN` 來自 Command register (offset 0x04) 的 bit1 / bit2，`MPS` 是生效的 Max_Payload_Size ([Device Control](learning_guide.md#g-devctl) bit[7:5] 和 `MPS_SUPPORTED` 取小)，`COMPLETER_ID` 是 TL 從 CfgWr0 擷取的 `{Bus, Device, Function}`。SoC 軟體初始化時要先等 `LINK_UP`、`MEM_EN`、`BUS_MASTER_EN` 都是 1：BME=0 時 TL 不接受任何請求 (`req_ready=0`)，outbound 交易只會得到 `SLVERR` ([A7](#a7-link-down-與-bus-master-enable))。Outbound 寫入路徑在 AW 握手時取樣 `cfg_mps`，決定這個 burst 的 MWr 最長多長 ([A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b))。
 
-**為什麼要有 `CTRL.MRRS` (G-06 / 開放決策 D-01)**：PCIe 規定 Requester 送出的 MRd 長度不能超過 Device Control bit[14:12] 的 Max_Read_Request_Size (MRRS，編碼和 MPS 一樣：`000`=128B、`001`=256B … `101`=4096B)，讓系統軟體限制單一讀取請求的大小。Stage 1 的 TL 有解碼這個欄位 (`mrrs = devctl_q[14:12]`)，但沒有接到任何模組，也沒有輸出 port (G-06，Stage 1 [L3](learning_guide.md#l3-completion-拆分-mps--rcb--byte-count--lower-address)、[L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理) 都提過)。Bridge 要把 AXI 讀取切成合法長度的 MRd，就必須知道 MRRS，可是在「不修改 Stage 1 檔案」的規則下，它從 port 上拿不到。規格比較了四個選項 (6.4)，決定採用 (a)：bridge 自己有一個 `CTRL.MRRS` 暫存器，由 SoC 軟體設成不大於 Host 設定的值；reset 值 `000` (128B) 是最小的編碼，在任何 Host 設定下都合法。代價是 Host 改了 Device Control，bridge 不會自動跟上。另外用一個 bind 進 `pcie_tl_top` 的 SVA (`a_mrd_len_mrrs`) 檢查送進 TL requester 介面的每個 MRd 請求 (`req_valid && !req_wr` 時的 `req_len`) 不超過 TL **內部**真正的 `mrrs`：模擬時軟體設錯會被抓到，RTL 仍然可以合成。`CTRL.MRRS` 在 AR 握手時取樣，讀取路徑另外把每個 MRd 限制在 256 DW 以內 ([A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r))。TB 列舉時不改 Host 的 MRRS (Device Control reset 值 `2810h` 的 bit[14:12] = `010` = 512B)，所以初始化把 `CTRL.MRRS` 設成 `010`。
+**為什麼要有 `CTRL.MRRS` (G-06 / 開放決策 D-01)**：PCIe 規定 [Requester](learning_guide.md#g-requester-completer) 送出的 MRd 長度不能超過 Device Control bit[14:12] 的 Max_Read_Request_Size (MRRS，編碼和 MPS 一樣：`000`=128B、`001`=256B … `101`=4096B)，讓系統軟體限制單一讀取請求的大小。Stage 1 的 TL 有解碼這個欄位 (`mrrs = devctl_q[14:12]`)，但沒有接到任何模組，也沒有輸出 port (G-06，Stage 1 [L3](learning_guide.md#l3-completion-拆分-mps--rcb--byte-count--lower-address)、[L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理) 都提過)。Bridge 要把 AXI 讀取切成合法長度的 MRd，就必須知道 MRRS，可是在「不修改 Stage 1 檔案」的規則下，它從 port 上拿不到。規格比較了四個選項 (6.4)，決定採用 (a)：bridge 自己有一個 `CTRL.MRRS` 暫存器，由 SoC 軟體設成不大於 Host 設定的值；reset 值 `000` (128B) 是最小的編碼，在任何 Host 設定下都合法。代價是 Host 改了 Device Control，bridge 不會自動跟上。另外用一個 bind 進 `pcie_tl_top` 的 SVA (`a_mrd_len_mrrs`) 檢查送進 TL requester 介面的每個 MRd 請求 (`req_valid && !req_wr` 時的 `req_len`) 不超過 TL **內部**真正的 `mrrs`：模擬時軟體設錯會被抓到，RTL 仍然可以合成。`CTRL.MRRS` 在 AR 握手時取樣，讀取路徑另外把每個 MRd 限制在 256 DW 以內 ([A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r))。TB 列舉時不改 Host 的 MRRS (Device Control reset 值 `2810h` 的 bit[14:12] = `010` = 512B)，所以初始化把 `CTRL.MRRS` 設成 `010`。
 
 **軟體初始化順序** (規格 10.4；TB 的 `pcie_axi_init_seq` 照做)：
 1. 輪詢 `STATUS`，等 `LINK_UP`、`MEM_EN`、`BUS_MASTER_EN` 都是 1 (Host 列舉完成)。
@@ -431,7 +577,7 @@ wr_smoke 的第一個 burst 是 `AWID=5`、`AWADDR=8001_1E02`、`AWLEN=3b` (60 �
 - 同一個 edge 也鎖住了這個 burst 的 MPS：`stg_mps_dw` 從 reset 值 `020` (32 DW) 變成 `040` (64 DW = 256B)，來自 `cfg_mps = 1`。
 - `awcache=8`、`awprot=1` 是 TB 隨機給的，bridge 不使用 (VCS 上會是別的值)。
 
-轉換後的位址一路到 link (詳細的切段是 A2 的內容，這裡只看位址)：
+轉換後的位址一路到 link (詳細的[切段](#g-segment)是 A2 的內容，這裡只看位址)：
 
 ```
 # req_if --when req_valid,req_ready (第一段)
@@ -450,10 +596,10 @@ wr_smoke 的第一個 burst 是 `AWID=5`、`AWADDR=8001_1E02`、`AWLEN=3b` (60 �
 
 | TLP | DW | 欄位 | Bits | 值 | 意義 |
 |---|---|---|---|---|---|
-| 視窗 1 MWr | DW0 `60000028` | Fmt / Type | 31:29 / 28:24 | `011` / `00000` | 4DW header 帶資料 → MWr 4DW |
-| | | Length | 9:0 | `028` = 40 | 40 DW (段長由 MPS 與 WSTRB 決定，A2) |
-| | DW1 `010000fc` | Requester ID / Tag | 31:16 / 15:8 | `0100` / `00` | Requester ID = `cfg_completer_id` (Stage 1 [L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理)) |
-| | | Last BE / First BE | 7:4 / 3:0 | `1111` / `1100` | `AWADDR[1:0] = 2`，第一個 DW 只寫 byte 2、3 |
+| 視窗 1 MWr | DW0 `60000028` | [Fmt / Type](learning_guide.md#g-fmt-type) | 31:29 / 28:24 | `011` / `00000` | 4DW header 帶資料 → MWr 4DW |
+| | | [Length](learning_guide.md#g-length) | 9:0 | `028` = 40 | 40 DW (段長由 MPS 與 [WSTRB](#g-wstrb) 決定，A2) |
+| | DW1 `010000fc` | Requester ID / [Tag](learning_guide.md#g-tag) | 31:16 / 15:8 | `0100` / `00` | Requester ID = `cfg_completer_id` (Stage 1 [L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理)) |
+| | | [Last BE](learning_guide.md#g-be) / First BE | 7:4 / 3:0 | `1111` / `1100` | `AWADDR[1:0] = 2`，第一個 DW 只寫 byte 2、3 |
 | | DW2 `00000001` | Address [63:32] | 31:0 | `00000001` | 來自 `ATU_PCIE_BASE_HI` |
 | | DW3 `20001e00` | Address [31:2] | 31:2 | `20001e00` | `pcie_addr` 對齊到 DW (`...1E02` → `...1E00`) |
 | 視窗 0 MWr | DW0 `40000010` | Fmt / Length | 31:29 / 9:0 | `010` / 16 | 3DW header 帶資料，16 DW |
@@ -577,11 +723,11 @@ Verilator 例子：重設視窗 2 的 APB 寫入 (8790～8838 ns) 依序是 `140
 ## A2. Outbound 寫入 (AW/W -> MWr, WSTRB 切段, MPS, Early B)
 
 **目標**:
-- 在波形上看懂 AXI4 寫入的三個 channel (AW / W / B) 的握手，以及 bridge 什麼時候拉 `AWREADY` / `WREADY`、什麼時候回 `BVALID`。
-- 會把一個 AXI burst 依 WSTRB 分成 FULL / HEAD / TAIL / SPARSE / ZERO 五類，自己推出它會變成幾個 MWr、每個 MWr 的位址、Length、First / Last BE，再到 link 上驗證。
-- 會比較同一個 burst 在 MPS = 256B 和 128B 時切法的差別，並知道 4KB 規則為什麼不需要 bridge 另外處理。
-- 會逐 bit 解碼 bridge 送出的 MWr (3DW 與 4DW header)，並把某一個 W beat 的資料一路追到 TLP payload 的某一個 DW。
-- 看懂兩層 store-and-forward (bridge 的段、TL 的 P 佇列)，以及 early B：B 比 MWr 上 link 還早，為什麼這樣做是合法的。
+- 在波形上看懂 [AXI4](#g-axi4) 寫入的三個 [channel](#g-axi-channels) (AW / W / B) 的[握手](#g-handshake)，以及 bridge 什麼時候拉 `AWREADY` / `WREADY`、什麼時候回 `BVALID`。
+- 會把一個 AXI [burst](#g-burst) 依 [WSTRB](#g-wstrb) 分成 FULL / HEAD / TAIL / SPARSE / ZERO 五類，自己推出它會變成幾個 [MWr](learning_guide.md#g-mwr)、每個 MWr 的位址、[Length](learning_guide.md#g-length)、First / [Last BE](learning_guide.md#g-be)，再到 link 上驗證。
+- 會比較同一個 burst 在 [MPS](learning_guide.md#g-mps) = 256B 和 128B 時切法的差別，並知道 [4KB](#g-4kb-boundary) 規則為什麼不需要 bridge 另外處理。
+- 會逐 bit 解碼 bridge 送出的 MWr ([3DW](learning_guide.md#g-header) 與 4DW header)，並把某一個 W [beat](#g-beat) 的資料一路追到 [TLP](learning_guide.md#g-tlp) payload 的某一個 [DW](learning_guide.md#g-dw)。
+- 看懂兩層 [store-and-forward](#g-store-forward) (bridge 的段、[TL](learning_guide.md#g-tl) 的 P 佇列)，以及 [early B](#g-early-b)：B 比 MWr 上 link 還早，為什麼這樣做是合法的。
 
 **跑法**:
 ```tcsh
@@ -601,23 +747,23 @@ grep "LINK_MON" pcie_axi_wr_smoke_test_1.log | grep MWR
 
 **先開哪些 Verdi 群組** (`sim/pcie_axi.rc`):
 - "1 S_AXI write: AW / W / B"：`awvalid/awready/awid/awaddr/awlen/awsize/awburst`、`wvalid/wready/wdata/wstrb/wlast`、`bvalid/bready/bid/bresp`。
-- "1b Outbound write internals (segments, link_fell)"：`seg_cnt` (段描述佇列裡有幾個段)、`inflight` (已收 AW、還沒回 B 的 burst 數)。
+- "1b Outbound write internals (segments, link_fell)"：`seg_cnt` ([段描述](#g-segment)佇列裡有幾個段)、`inflight` (已收 AW、還沒回 B 的 burst 數)。
 - "2 req + wd (bridge -> TL requester)"：`req_valid/req_ready/req_wr/req_addr/req_len/req_first_be/req_last_be`、`wd_valid/wd_ready/wd_last/wd_data`，以及 TL 內部的 `p_pending`、`p_valid`。
 - "3 Link TX (DUT -> RC)"：`tx_valid/tx_ready/tx_sop/tx_eop/tx_data`。
-- "11 TL errors / configuration"：`cfg_mps` (0 = 128B，1 = 256B)、`cfg_completer_id` (MWr 的 Requester ID)。
+- "11 TL errors / configuration"：`cfg_mps` (0 = 128B，1 = 256B)、`cfg_completer_id` (MWr 的 [Requester ID](learning_guide.md#g-bdf))。
 - 建議手動加入 `tb_axi_top/dut/u_ob_wr` 的 `wstate beat w_cls w_mstrb os_vld os_n os_close sp_push cb_mps_dw`，以及 `tb_axi_top/dut/u_ob_arb` 的 `state cnt`。`wstate` 是 enum：0 W_IDLE、1 W_DATA、2 W_DROP (`pcie_axi_ob_wr.sv:106`)；`w_cls` 是 enum：0 ZERO、1 FULL、2 HEAD、3 TAIL、4 SPARSE (`pcie_axi_pkg.sv:38-42`)；`u_ob_arb.state`：0 A_IDLE、1 A_HDR_W、2 A_DATA_W、3 A_FLUSH_W、4 A_HDR_R。
 
 ### 背景
 
-**AXI4 寫入** (五個 channel、握手規則、`AxLEN` / `AxSIZE` / `AxBURST`、WSTRB、`BRESP` 的編碼見 [AXI4 / APB 速查](#axi4--apb-速查))。這一課會用到的幾點：
-- AW 一個 burst 一次握手，`AWADDR` 是第一個 byte 的位址 (可以不對齊)；`AWID` 原樣放回 `BID`。
+**AXI4 寫入** (五個 channel、握手規則、`AxLEN` / `AxSIZE` / `AxBURST`、WSTRB、[`BRESP`](#g-resp) 的編碼見 [AXI4 / APB 速查](#axi4--apb-速查))。這一課會用到的幾點：
+- AW 一個 burst 一次握手，`AWADDR` 是第一個 byte 的位址 (可以不對齊)；[`AWID`](#g-axi-id) 原樣放回 `BID`。
 - W 每拍一次握手，最後一拍 `WLAST=1`。AXI4 沒有 `WID`，W 的順序就是 AW 的順序。
 - B 一個 burst 一次握手，一定在該 burst 的 AW 握手和最後一個 W 握手之後。
-- AW 和 W 誰先都合法，接收端可以等 `VALID` 才給 `READY`。所以 master 可以先送 W 再送 AW，而 slave 可以在 AW 解碼完成之前讓 `WREADY=0`。這個 bridge 就是這樣做 (spec 5.1)，例 3 會看到 W 比 AW 早 216 ns 出現。
-- **4KB 規則**：AXI 規定一個 burst 不可以跨 4KB 邊界，PCIe 也規定一個 Memory Request 不可以跨 4KB 邊界。ATU 的 `AXI_BASE` 和 `PCIE_BASE` 低 12 bit 都是 0，轉換只換 page number、不動 page 內的 offset，所以合法的 AXI burst 轉換後一定還在同一個 PCIe 4KB page 內，bridge 不需要再切 4KB (spec 4.2)。違規的 burst 在 AW 握手那一拍就被判掉：`size=2` 時 `cross = (awaddr[11:2] + awlen) > 1023`，回 `SLVERR`、不產生任何 TLP。
+- AW 和 W 誰先都合法，接收端可以等 `VALID` 才給 `READY`。所以 [master](#g-s-axi-m-axi) 可以先送 W 再送 AW，而 slave 可以在 AW 解碼完成之前讓 `WREADY=0`。這個 bridge 就是這樣做 (spec 5.1)，例 3 會看到 W 比 AW 早 216 ns 出現。
+- **4KB 規則**：AXI 規定一個 burst 不可以跨 4KB 邊界，PCIe 也規定一個 Memory Request 不可以跨 4KB 邊界。[ATU](#g-atu) 的 `AXI_BASE` 和 `PCIE_BASE` 低 12 bit 都是 0，轉換只換 page number、不動 page 內的 offset，所以合法的 AXI burst 轉換後一定還在同一個 PCIe 4KB page 內，bridge 不需要再切 4KB (spec 4.2)。違規的 burst 在 AW 握手那一拍就被判掉：`size=2` 時 `cross = (awaddr[11:2] + awlen) > 1023`，回 `SLVERR`、不產生任何 TLP。
 
 **這個 bridge 接受寫入的方式** (spec 3.7、5.1，附錄 C W-1、W-3)：
-- AW 先進一個深度 1 的暫存級 (`stg_*`)，在握手那一拍完成 5.2 的檢查 (OB_EN、INCR、size、4KB、ATU) 和 ATU 查表，同時對 `cfg_mps` 取樣 (`stg_mps_dw`)。之後改 MPS 不影響已接受的 burst。
+- AW 先進一個深度 1 的暫存級 (`stg_*`)，在握手那一拍完成 5.2 的檢查 ([OB_EN](#g-ob-ib-en)、INCR、size、4KB、ATU) 和 ATU 查表，同時對 `cfg_mps` 取樣 (`stg_mps_dw`)。之後改 MPS 不影響已接受的 burst。
 - 一次只收一個 burst 的 W，burst 的結尾以 `awlen` 計數決定 (`WLAST` 只用來檢查)。上一個 burst 的最後一拍收下後，下一個 burst 立刻可以開始收 W，不必等上一個 burst 的 B。
 - `AWREADY`、`WREADY`、`BVALID` 都是 flop 輸出。`WREADY` 用「下一拍」的佇列佔用量算：每一拍都要求段描述佇列 (`OB_WSEG_DEPTH` = 4) 和 W buffer (`OB_WBUF_DW` = 128 DW) 至少各有一個空位 (附錄 C W-6)。
 
@@ -642,13 +788,13 @@ grep "LINK_MON" pcie_axi_wr_smoke_test_1.log | grep MWR
 | SPARSE | 關閉目前的段，再產生 1-DW 的段 (First BE = `wstrb`)，關閉 | 產生 1-DW 的段，關閉 |
 
 另外兩個關閉條件：
-- **MPS**：`n` 到 `mps_dw = 32 << cfg_mps` 時關閉 (128B → 32 DW，256B → 64 DW)。從段的起點開始數，不對齊 MPS 邊界。PCIe 只要求 MWr 的 payload ≤ MPS (收端看到超過 MPS 的 MWr 會判為 Malformed，見 [L3](learning_guide.md#l3-completion-拆分-mps--rcb--byte-count--lower-address))，沒有要求 MWr 對齊任何邊界；RCB 是 Completion 才有的規則。
+- **MPS**：`n` 到 `mps_dw = 32 << cfg_mps` 時關閉 (128B → 32 DW，256B → 64 DW)。從段的起點開始數，不對齊 MPS 邊界。PCIe 只要求 MWr 的 payload ≤ MPS (收端看到超過 MPS 的 MWr 會判為 [Malformed](learning_guide.md#g-malformed)，見 [L3](learning_guide.md#l3-completion-拆分-mps--rcb--byte-count--lower-address))，沒有要求 MWr 對齊任何邊界；[RCB](learning_guide.md#g-rcb) 是 [Completion](learning_guide.md#g-cpl) 才有的規則。
 - **最後一拍**：burst 結束，開啟中的段一定關閉。
 
 **一拍兩次關閉**：開啟中的段遇到 SPARSE (或遇到最後一拍的 HEAD) 時，同一拍要關閉兩個段。段描述佇列每拍只能寫一筆，所以第二個段先放在 `os_close` 暫存器，下一拍再推入，那一拍 `WREADY=0` (附錄 C W-5)。例 2 會看到這一拍。
 
 **兩層 store-and-forward**：
-- **Bridge (段級)**：一段的所有 DW 都進了 W buffer、段描述 (位址、`len`、First / Last BE) 確定之後，才向 TL 發 `req_valid`。原因：`req_len` 和 Last BE 要等段關閉才知道；而且 TL 的 P header 一進佇列 `p_pending` 就成立，這段期間 TL 不送任何 MRd，如果 header 先進去、W 卻遲遲不來，TX 就被一個湊不齊的 MWr 卡住 (spec 5.4、架構書 G-08)。所以 `req` 握手之後，`wd_valid` 一路為 1，送滿 `req_len` 拍。
+- **Bridge (段級)**：一段的所有 DW 都進了 W buffer、段描述 (位址、`len`、First / Last BE) 確定之後，才向 TL 發 `req_valid`。原因：`req_len` 和 Last BE 要等段關閉才知道；而且 TL 的 P header 一進佇列 `p_pending` 就成立，這段期間 TL 不送任何 [MRd](learning_guide.md#g-mrd)，如果 header 先進去、W 卻遲遲不來，TX 就被一個湊不齊的 MWr 卡住 (spec 5.4、架構書 [G-08](#g-doc-ids))。所以 `req` 握手之後，`wd_valid` 一路為 1，送滿 `req_len` 拍。
 - **TL (封包級)**：TL 的 P header 佇列有東西時 `p_pending=1`，但要等整包 payload 進了 P data FIFO (`p_pkt_cnt != 0`) 才 `p_valid=1`，TX 才會選它。所以 `tx_sop` 一定在該 MWr 的 `wd_last` 之後 (Stage 1 的 [L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理) 從 `req_if` 直接送過 MWr，這裡只是換成 bridge 來送)。
 
 **3DW 或 4DW header**：由 TL 決定，看轉換後的位址 `addr[63:32]` 是不是 0 (`pcie_tl_tx.sv:86`)。PCIe 規定 4GB 以下的位址必須用 3DW (32-bit) 格式。這個 TB 的 ATU 視窗 0 (`0x8000_0000..0x8000_FFFF → 0x0_1000_0000`) 和視窗 2 是 3DW，視窗 1 (`0x8001_xxxx → 0x1_2000_xxxx`) 和視窗 3 是 4DW (`tb/axi/uvm/seq/pcie_axi_dir_vseqs.sv:9-13`)。
@@ -657,20 +803,20 @@ grep "LINK_MON" pcie_axi_wr_smoke_test_1.log | grep MWR
 
 | DW | Bit | 欄位 | Bridge 的 MWr |
 |---|---|---|---|
-| DW0 | 31:29 / 28:24 | Fmt / Type | 3DW：`010`/`00000` → DW0 最高 byte `40`；4DW：`011`/`00000` → `60` |
+| DW0 | 31:29 / 28:24 | [Fmt / Type](learning_guide.md#g-fmt-type) | 3DW：`010`/`00000` → DW0 最高 byte `40`；4DW：`011`/`00000` → `60` |
 | DW0 | 22:20 / 15 / 14 / 13:12 | TC / TD / EP / Attr | 全部 0 (TC0、沒有 ECRC、沒有 poison、沒有 Relaxed Ordering / No Snoop) |
 | DW0 | 9:0 | Length | 段的 DW 數 (≤ `mps_dw`) |
 | DW1 | 31:16 | Requester ID | `cfg_completer_id` = `0100` (Bus 1 Dev 0 Fn 0) |
-| DW1 | 15:8 | Tag | MWr 不需要 Completion，TL 一律填 `00` (`pcie_tl_requester.sv:111`)。`req_if.req_tag` 在寫入時顯示的值不會出現在 TLP 上 |
+| DW1 | 15:8 | [Tag](learning_guide.md#g-tag) | MWr 不需要 Completion，TL 一律填 `00` (`pcie_tl_requester.sv:111`)。`req_if.req_tag` 在寫入時顯示的值不會出現在 TLP 上 |
 | DW1 | 7:4 / 3:0 | Last BE / First BE | 段的 `lbe` / `fbe` |
 | DW2 (4DW) | 31:0 | Address[63:32] | |
 | DW3 (4DW) 或 DW2 (3DW) | 31:2 / 1:0 | Address[31:2] / 保留 | 低 2 bit 為 0 |
 
-**Early B** (spec 5.5，附錄 C 的 D-11 採 (a))：一個 burst 的最後一段的 `wd_last` 握手完成 (或該段被丟棄)，就推一筆 B。不等 MWr 上 link，更不等 Host 寫進記憶體。為什麼可以：
-- MWr 是 Posted Request，PCIe 上本來就沒有 Completion，Host 端的寫入錯誤也不會回報給 Requester。晚回 B 拿不到任何 Host 端的資訊。
+**Early B** (spec 5.5，附錄 C 的 D-11 採 (a))：一個 burst 的最後一段的 `wd_last` 握手完成 (或該段被丟棄)，就推一筆 B。不等 MWr 上 link，更不等 [Host](learning_guide.md#g-rc) 寫進記憶體。為什麼可以：
+- MWr 是 [Posted](learning_guide.md#g-posted) Request，PCIe 上本來就沒有 Completion，Host 端的寫入錯誤也不會回報給 [Requester](learning_guide.md#g-requester-completer)。晚回 B 拿不到任何 Host 端的資訊。
 - 之後經過同一個 bridge 的讀取一定看得到這筆寫入 (MRd 不可越過 MWr)，這是 [A5](#a5-ordering-與-flush-read) 的主題。
-- 不在最後一拍 W 就回，而是等交給 TL，是因為交給 TL 之前 bridge 還能發現 link down / BME = 0 並回 `SLVERR`。
-- 代價：`BRESP=OKAY` 的意思是「已交給 PCIe TL 排隊」。`AWCACHE` 被忽略 (這次 run 的 `awcache` 是隨機的 `8`、`a`，兩個的 bit0 都是 0，也就是 non-bufferable)，non-bufferable 的寫入也一律 early B，整合時要把 PCIe 視窗當成 bufferable 的 Device 記憶體。
+- 不在最後一拍 W 就回，而是等交給 TL，是因為交給 TL 之前 bridge 還能發現 [link down](learning_guide.md#g-link-up) / [BME](learning_guide.md#g-command) = 0 並回 `SLVERR`。
+- 代價：`BRESP=OKAY` 的意思是「已交給 PCIe TL 排隊」。[`AWCACHE`](#g-cache-prot) 被忽略 (這次 run 的 `awcache` 是隨機的 `8`、`a`，兩個的 bit0 都是 0，也就是 non-bufferable)，non-bufferable 的寫入也一律 early B，整合時要把 PCIe 視窗當成 bufferable 的 Device 記憶體。
 
 ### 真實例子
 
@@ -683,7 +829,7 @@ grep "LINK_MON" pcie_axi_wr_smoke_test_1.log | grep MWR
 
 #### 例 1：5.6 的 burst 在 MPS = 256B 下變成 4 個 MWr (`pcie_axi_wr_smoke_test`)
 
-`wr_smoke` 送兩個 burst：burst 1 是 spec 5.6 的例子 (`AWADDR 0x8001_1E02`、60 拍、`AWID 5`，WSTRB 依序是 HEAD / FULL... / ZERO / FULL... / SPARSE / FULL... / TAIL)，burst 2 是視窗 0 的 16 拍全 FULL (`AWID 9`)。這個 UVM 環境在 enumeration 時把 MPS 設成 256B (`cfg_mps=1`，`u_ob_wr.cb_mps_dw=040`)。spec 5.6 的表假設 MPS = 128B，所以那裡是 5 個 MWr，這裡只有 4 個。
+`wr_smoke` 送兩個 burst：burst 1 是 spec 5.6 的例子 (`AWADDR 0x8001_1E02`、60 拍、`AWID 5`，WSTRB 依序是 HEAD / FULL... / ZERO / FULL... / SPARSE / FULL... / TAIL)，burst 2 是視窗 0 的 16 拍全 FULL (`AWID 9`)。這個 UVM 環境在 [enumeration](learning_guide.md#g-enumeration) 時把 MPS 設成 256B (`cfg_mps=1`，`u_ob_wr.cb_mps_dw=040`)。spec 5.6 的表假設 MPS = 128B，所以那裡是 5 個 MWr，這裡只有 4 個。
 
 ```
 # s_if --when awvalid,awready
@@ -721,7 +867,7 @@ Segmenter 的動作 (對照 `u_ob_wr` 的 `os_n`、`seg_cnt`)：
 | 51–58 | FULL | 開段 #4 (`0x1ECC`)，加入 | |
 | 59 | TAIL (最後一拍) | 加入段 #4 作為最後一個 DW，Last BE `0011`，關閉 (eob = 1) | |
 
-Link 上的 4DW MWr (`--when tx_valid,tx_ready`，每個 TLP 列出 header 4 拍、payload 第一拍和 eop)：
+Link 上的 4DW MWr (`--when tx_valid,tx_ready`，每個 TLP 列出 header 4 拍、payload 第一拍和 [eop](learning_guide.md#g-sop-eop))：
 
 ```
       1694ns tx_sop=1 tx_eop=0 tx_data=60000028
@@ -765,7 +911,7 @@ MWr #1 逐 bit 解碼：
 | DW3 `20001e00` | Address[31:2] / 保留 | 31:2 / 1:0 | `0x20001E00` / `00` | 位址 `0x1_2000_1E00` |
 | payload DW0 | | 31:0 | `3fbac94a` | = beat 0 的 `WDATA`。little-endian：byte 2 (`0x1_2000_1E02`) = `ba`，byte 3 = `3f`；`4a`、`c9` 兩個 byte 會被 Host 忽略 |
 
-這個 MWr 一共寫 40×4 − 2 = 158 bytes，用掉 PH 1、PD ceil(40/4) = 10 (credit 的算法見 [L5](learning_guide.md#l5-flow-control-credits))。
+這個 MWr 一共寫 40×4 − 2 = 158 bytes，用掉 PH 1、PD ceil(40/4) = 10 ([credit](learning_guide.md#g-credit) 的算法見 [L5](learning_guide.md#l5-flow-control-credits))。
 
 另外三個 MWr 的重點欄位：
 
@@ -807,7 +953,7 @@ burst 2 (視窗 0，3DW)：`req` 1850 ns，`0x0_1000_0400`、Length 16。link �
 
 #### 例 3：同一個 burst 在 MPS = 128B 下變成 5 個 MWr (`pcie_axi_wr_strb_test`)
 
-`wr_strb` 一開始讓 Host 把 Device Control 寫成 `00002810` (bit[7:5] = `000`，128B)：log 1338 ns 有一筆 `CFGWR0 ... reg=0x048 ... d0=00002810`，`cfg_mps` 在 1366 ns 那一行從 1 變 0。之後的 5.6 burst 在 AW 握手時取樣到 32 DW (`stg_mps_dw=020`)。
+`wr_strb` 一開始讓 Host 把 [Device Control](learning_guide.md#g-devctl) 寫成 `00002810` (bit[7:5] = `000`，128B)：log 1338 ns 有一筆 `CFGWR0 ... reg=0x048 ... d0=00002810`，`cfg_mps` 在 1366 ns 那一行從 1 變 0。之後的 5.6 burst 在 AW 握手時取樣到 32 DW (`stg_mps_dw=020`)。
 
 ```
 # s_if --change awvalid awready / wvalid wready
@@ -958,11 +1104,11 @@ Verilator：`wd_last` 2038 ns，B 2046 ns (2 拍：B 佇列 + 輸出暫存器)�
 ## A3. Outbound 讀取 (AR -> MRd, MRRS, CplD 組回, 依 AR 順序回 R)
 
 **目標**:
-- 看懂一個 AXI 讀取 burst 在 bridge 裡的完整流程：AR 握手 → 依 `CTRL.MRRS` 切成幾段 (每段一個 MRd) → TL 替每個 MRd 配一個 Tag → Host 回的 CplD 依 Tag 放回 reorder buffer → R beat 依 AR 接受的順序送出，最後一拍 `RLAST`。
-- 逐 bit 解出 bridge 送出的 MRd (4DW header) 和 Host 回的 CplD，並在 `cpl_*` 介面上找到同一組 Byte Count / Lower Address。
+- 看懂一個 [AXI](#g-axi4) 讀取 [burst](#g-burst) 在 bridge 裡的完整流程：[AR](#g-axi-channels) [握手](#g-handshake) → 依 [`CTRL.MRRS`](#g-ctrl-mrrs) 切成幾段 (每段一個 [MRd](learning_guide.md#g-mrd)) → [TL](learning_guide.md#g-tl) 替每個 MRd 配一個 [Tag](learning_guide.md#g-tag) → [Host](learning_guide.md#g-rc) 回的 [CplD](learning_guide.md#g-cpl) 依 Tag 放回 [reorder buffer](#g-reorder-buffer) → R [beat](#g-beat) 依 AR 接受的順序送出，最後一拍 `RLAST`。
+- 逐 bit 解出 bridge 送出的 MRd ([4DW](learning_guide.md#g-header) header) 和 Host 回的 CplD，並在 [`cpl_*`](#g-tl-if) 介面上找到同一組 [Byte Count](learning_guide.md#g-byte-count) / [Lower Address](learning_guide.md#g-lower-address)。
 - 會自己算 bridge 對每個 CplD 的預期值 `exp_bc` / `exp_la`，知道不相符時 R 會變成什麼。
-- 在波形上看到 D-04：後面的段 (甚至別的 `ARID`) 的資料已經到了，R 還是停住，等前面的段。
-- 看懂 segment table 滿的時候 `ARREADY` 怎麼被拉低，以及 Tag 什麼時候釋放、怎麼被重用。
+- 在波形上看到 [D-04](#g-doc-ids)：後面的段 (甚至別的 [`ARID`](#g-axi-id)) 的資料已經到了，R 還是停住，等前面的段。
+- 看懂 [segment table](#g-segment) 滿的時候 `ARREADY` 怎麼被拉低，以及 Tag 什麼時候釋放、怎麼被重用。
 
 **跑法**:
 ```tcsh
@@ -978,9 +1124,9 @@ make -f Makefile.axi run   TEST=pcie_axi_rd_smoke_test SEED=1 VERB=UVM_MEDIUM
 grep LINK_MON pcie_axi_rd_smoke_test_1.log | grep "req_id=0100"
 ```
 
-`rd_split` 用在例 1、例 2、練習 1、2、5；`rd_multi_id` 用在例 3、練習 3；`rd_smoke` 用在例 4、練習 4。`grep "req_id=0100"` 只留下 bridge 發的 MRd (DUT 的 Requester ID 是 Bus 1 Dev 0 Fn 0 = `0100`) 和 Host 回給它們的 CplD，列舉階段 RC 自己的 Config 交易 (`req_id=0000`) 會被濾掉。
+`rd_split` 用在例 1、例 2、練習 1、2、5；`rd_multi_id` 用在例 3、練習 3；`rd_smoke` 用在例 4、練習 4。`grep "req_id=0100"` 只留下 bridge 發的 MRd (DUT 的 [Requester ID](learning_guide.md#g-bdf) 是 Bus 1 Dev 0 Fn 0 = `0100`) 和 Host 回給它們的 CplD，[列舉](learning_guide.md#g-enumeration)階段 RC 自己的 Config 交易 (`req_id=0000`) 會被濾掉。
 
-找時間點：`[AXI_INIT]` 之後 `scenario()` 才開始 (Verilator：`rd_split` 是 1326 ns)。`rd_split` 一開始用 APB 把 `CTRL.MRRS` 改成 0 (128B)，接著送 6.8 的讀取，log 的第一個 `DUT -> RC : MRD ... req_id=0100` 是 S0 (Verilator：`@ 1394000`，即 1394 ns，是 MRd 最後一拍的時間)。`rd_multi_id` 結尾的 `[AXI_MULTI_ID] 40 reads, N cycles of AR back-pressure` 印出 `ARVALID=1`、`ARREADY=0` 的總拍數 (Verilator：9889)。
+找時間點：`[AXI_INIT]` 之後 `scenario()` 才開始 (Verilator：`rd_split` 是 1326 ns)。`rd_split` 一開始用 [APB](#g-apb) 把 `CTRL.MRRS` 改成 0 (128B)，接著送 6.8 的讀取，log 的第一個 `DUT -> RC : MRD ... req_id=0100` 是 S0 (Verilator：`@ 1394000`，即 1394 ns，是 MRd 最後一拍的時間)。`rd_multi_id` 結尾的 `[AXI_MULTI_ID] 40 reads, N cycles of AR back-pressure` 印出 `ARVALID=1`、`ARREADY=0` 的總拍數 (Verilator：9889)。
 
 **先開哪些 Verdi 群組**:
 - "6 S_AXI read: AR / R"：`arvalid/arready/arid/araddr/arlen/arsize/arburst`、`rvalid/rready/rid/rdata/rresp/rlast`。
@@ -992,7 +1138,7 @@ grep LINK_MON pcie_axi_rd_smoke_test_1.log | grep "req_id=0100"
 
 ### 背景
 
-**AXI 讀取的規則** (速查見 [AXI4 / APB 速查](#axi4--apb-速查))：master 在 AR channel 送一次位址 (`ARADDR`、`ARLEN` = 拍數 − 1、`ARSIZE`、`ARBURST`、`ARID`)，slave 在 R channel 回 `ARLEN+1` 拍，每拍有自己的 `RDATA`、`RRESP`，每拍都帶 `RID` (= `ARID`)，最後一拍 `RLAST=1`。即使出錯，slave 也必須把所有拍數送完，AXI 沒有「提早結束 burst」的方法，所以錯誤是用逐拍的 `RRESP` 表示。同一個 ID 的多筆讀取，R 要依 AR 的順序回；不同 ID 之間 AXI 允許亂序，甚至交錯 (A 的第 3 拍、B 的第 1 拍、A 的第 4 拍…)。
+**AXI 讀取的規則** (速查見 [AXI4 / APB 速查](#axi4--apb-速查))：[master](#g-s-axi-m-axi) 在 AR channel 送一次位址 (`ARADDR`、`ARLEN` = 拍數 − 1、`ARSIZE`、`ARBURST`、`ARID`)，slave 在 R channel 回 `ARLEN+1` 拍，每拍有自己的 `RDATA`、[`RRESP`](#g-resp)，每拍都帶 `RID` (= `ARID`)，最後一拍 `RLAST=1`。即使出錯，slave 也必須把所有拍數送完，AXI 沒有「提早結束 burst」的方法，所以錯誤是用逐拍的 `RRESP` 表示。同一個 ID 的多筆讀取，R 要依 AR 的順序回；不同 ID 之間 AXI 允許亂序，甚至交錯 (A 的第 3 拍、B 的第 1 拍、A 的第 4 拍…)。
 
 **這條路徑的五個步驟** (spec 6.1；`rtl/axi/pcie_axi_ob_rd.sv` 檔頭)：
 
@@ -1006,21 +1152,21 @@ rx_* (CplD) --> u_tl --> cpl_* --> 依 cpl_tag 查 tag map --> Byte Count / Lowe
 S_AXI R  <-- 依 segment table 的順序 (= AR 順序) 從 reorder buffer 讀出 (out++)
 ```
 
-**切段：MRRS**：PCIe 規定 requester 送出的 MRd 長度不可以超過 Device Control 的 Max_Read_Request_Size (offset 0x48 的 bit[14:12]，Stage 1 [L1](learning_guide.md#l1-configuration-與-enumeration) 練習 1 讀到的 reset 值是 512B)。Stage 1 的 TL 有解碼這個欄位但沒有輸出 (G-06)，bridge 看不到，所以 bridge 用自己的暫存器 `CTRL.MRRS` (offset 0x008 的 bit[10:8]，D-01 選項 (a))，由 SoC 軟體設成不大於 Host 的設定 ([A1](#a1-暫存器apb-與-atu-初始化))。規則 (spec 6.3)：
-- 每段最多 `seg_max = min(32 << MRRS, 256)` 個 DW。`MRRS=0` 是 128B = 32 DW。上限 256 DW 是因為 TL 的 `req_len` 只接受 1..256 (G-20)。
+**切段：[MRRS](learning_guide.md#g-mrrs)**：PCIe 規定 [requester](learning_guide.md#g-requester-completer) 送出的 MRd 長度不可以超過 [Device Control](learning_guide.md#g-devctl) 的 Max_Read_Request_Size (offset 0x48 的 bit[14:12]，Stage 1 [L1](learning_guide.md#l1-configuration-與-enumeration) 練習 1 讀到的 reset 值是 512B)。Stage 1 的 TL 有解碼這個欄位但沒有輸出 (G-06)，bridge 看不到，所以 bridge 用自己的暫存器 `CTRL.MRRS` (offset 0x008 的 bit[10:8]，D-01 選項 (a))，由 [SoC](#g-soc-noc) 軟體設成不大於 Host 的設定 ([A1](#a1-暫存器apb-與-atu-初始化))。規則 (spec 6.3)：
+- 每段最多 `seg_max = min(32 << MRRS, 256)` 個 [DW](learning_guide.md#g-dw)。`MRRS=0` 是 128B = 32 DW。上限 256 DW 是因為 TL 的 `req_len` 只接受 1..256 (G-20)。
 - `MRRS` 在 AR 握手那一拍取樣，之後改 `CTRL.MRRS` 只影響下一個 AR。
 - 從起點依序切，不對齊 MRRS 邊界：48 拍、MRRS = 128B 一定是 32 + 16，不管起點在哪裡。
-- AXI burst 本身不能跨 4KB ([AXI4 / APB 速查](#axi4--apb-速查))，ATU 視窗以 4KB 為單位 ([A1](#a1-暫存器apb-與-atu-初始化))，所以切出來的 MRd 也不會跨 4KB，TL 的限制自然滿足。
+- AXI burst 本身不能跨 [4KB](#g-4kb-boundary) ([AXI4 / APB 速查](#axi4--apb-速查))，[ATU](#g-atu) 視窗以 4KB 為單位 ([A1](#a1-暫存器apb-與-atu-初始化))，所以切出來的 MRd 也不會跨 4KB，TL 的限制自然滿足。
 - 每段的 MRd 由 TL 依位址選 header 格式：位址 [63:32] ≠ 0 用 4DW header，否則 3DW (`pcie_tl_tx.sv:86-98`)。視窗 1 (`0x8001_xxxx` → `0x1_2000_xxxx`) 是 4DW，視窗 0 (`0x8000_xxxx` → `0x1000_xxxx`) 是 3DW。
 
-**First BE / Last BE** (spec 6.3)：
+**[First BE](learning_guide.md#g-be) / Last BE** (spec 6.3)：
 
 | 情況 | First BE | Last BE |
 |---|---|---|
-| 第一段 | AXI 第一拍實際涵蓋的 lane：`ARSIZE=2` 時從 `ARADDR[1:0]` 到 lane 3 (例：`[1:0]=2` → `1100`)；單拍 narrow (`ARSIZE<2`) 只有那幾個 lane (例：`ARSIZE=0`、`[1:0]=3` → `1000`) | `1111`；段長 1 時 `0000` |
+| 第一段 | AXI 第一拍實際涵蓋的 lane：`ARSIZE=2` 時從 `ARADDR[1:0]` 到 lane 3 (例：`[1:0]=2` → `1100`)；單拍 [narrow](#g-narrow) (`ARSIZE<2`) 只有那幾個 lane (例：`ARSIZE=0`、`[1:0]=3` → `1000`) | `1111`；段長 1 時 `0000` |
 | 其餘各段 | `1111` | `1111`；段長 1 時 `0000` |
 
-多拍 burst 的最後一拍一定是完整的 DW，所以 Last BE 永遠是 `1111`。PCIe 規定 Length = 1 時 Last BE 必須是 `0000`，bridge (`rs_lbe`) 和 TL (`pcie_tl_requester.sv:110`) 都會這樣填。
+多拍 burst 的最後一拍一定是完整的 DW，所以 Last BE 永遠是 `1111`。PCIe 規定 [Length](learning_guide.md#g-length) = 1 時 Last BE 必須是 `0000`，bridge (`rs_lbe`) 和 TL (`pcie_tl_requester.sv:110`) 都會這樣填。
 
 **Tag：由 TL 決定，不是 bridge** (spec 6.5)：
 
@@ -1028,16 +1174,16 @@ S_AXI R  <-- 依 segment table 的順序 (= AR 順序) 從 reorder buffer 讀出
 |---|---|---|
 | 誰決定 | SoC 的 master | TL 的 requester：握手那一拍 `req_tag` 輸出編號最小的空 Tag (`pcie_tl_requester.sv:87-97`) |
 | 單位 | 一個 AXI burst | 一個 MRd (一段) |
-| 可以重複嗎 | 同一個 ID 可以有很多筆 outstanding | outstanding 期間唯一 |
+| 可以重複嗎 | 同一個 ID 可以有很多筆 [outstanding](#g-outstanding) | outstanding 期間唯一 |
 | 用途 | master 配對 response；規定同 ID 的順序 | Host 的 Completion 帶回來，TL 和 bridge 靠它找回是哪個 MRd |
 
-所以一個 `ARID` 的 burst 可能用掉好幾個 Tag (每段一個)。Bridge 在 MRd 握手那一拍把 `{valid, 段編號}` 寫進 32 項的 tag map (`tm_v[tag]`、`tm_seg[tag]`)，在該 Tag 的 `cpl_last`、Completion Timeout (`cto_valid`) 或 link down 時清掉。`OB_RSEG_MAX = 8` 遠小於 32，所以正常情況下 Tag 不會用完。Tag 和 Requester ID 合起來是 Transaction ID，這部分在 Stage 1 [L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理) 學過。
+所以一個 `ARID` 的 burst 可能用掉好幾個 Tag (每段一個)。Bridge 在 MRd 握手那一拍把 `{valid, 段編號}` 寫進 32 項的 [tag map](#g-tag-map) (`tm_v[tag]`、`tm_seg[tag]`)，在該 Tag 的 `cpl_last`、[Completion Timeout](learning_guide.md#g-cto) (`cto_valid`) 或 [link down](learning_guide.md#g-link-up) 時清掉。`OB_RSEG_MAX = 8` 遠小於 32，所以正常情況下 Tag 不會用完。Tag 和 Requester ID 合起來是 Transaction ID，這部分在 Stage 1 [L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理) 學過。
 
 **Host 怎麼回 Completion** (Stage 1 [L3](learning_guide.md#l3-completion-拆分-mps--rcb--byte-count--lower-address))：
-- 一個 MRd 可以用一個或多個 CplD 回。每個 CplD 不超過 MPS；拆分時切點 (除了最後一個 CplD 的結尾) 要對齊 RCB，Root Complex 的 RCB 是 64B 或 128B。
+- 一個 MRd 可以用一個或多個 CplD 回。每個 CplD 不超過 [MPS](learning_guide.md#g-mps)；拆分時切點 (除了最後一個 CplD 的結尾) 要對齊 [RCB](learning_guide.md#g-rcb)，Root Complex 的 RCB 是 64B 或 128B。
 - 同一個 MRd 的多個 CplD 依位址遞增的順序回；不同 MRd (不同 Tag) 的 CplD 之間沒有順序保證，可以交錯。
 - **Byte Count** = 包含這一個 CplD 在內，這個 MRd 還剩多少 byte。**Lower Address** = 這個 CplD 第一個有效 byte 位址的 [6:0]。
-- TL 只把通過 Transaction ID 比對的 CplD 交給 bridge，而且是整包收完才交 (store-and-forward)。在 `cpl_*` 上，一個 TLP 的資料是連續的 beat，`cpl_sop` / `cpl_eop` 標出 TLP 的邊界，`cpl_tag`、`cpl_status`、`cpl_byte_count`、`cpl_lower_addr` 在整個 TLP 期間不變。`cpl_last` 只在該 MRd 最後一個 CplD 的最後一拍成立 (用 L3 的 `BC + LA[1:0] <= Length×4` 判斷)。
+- TL 只把通過 Transaction ID 比對的 CplD 交給 bridge，而且是整包收完才交 ([store-and-forward](#g-store-forward))。在 `cpl_*` 上，一個 [TLP](learning_guide.md#g-tlp) 的資料是連續的 beat，`cpl_sop` / `cpl_eop` 標出 TLP 的邊界，`cpl_tag`、`cpl_status`、`cpl_byte_count`、`cpl_lower_addr` 在整個 TLP 期間不變。`cpl_last` 只在該 MRd 最後一個 CplD 的最後一拍成立 (用 L3 的 `BC + LA[1:0] <= Length×4` 判斷)。
 - TL **不檢查** Byte Count / Lower Address 是否接得上 (G-10)。例如中間一包遺失、最後一包有到，TL 照樣釋放 Tag。所以 bridge 自己檢查。
 
 **Bridge 的一致性檢查** (spec 6.6，`rcv` = 這一段已經收到的 DW 數)：每個 CplD 的第一拍 (`cpl_sop`) 算出預期值：
@@ -1049,17 +1195,17 @@ rcv  > 0 :  exp_bc = 4*(len - rcv)                                            �
             exp_la = {段起點位址[6:2] + rcv[4:0], 2'b00}
 ```
 
-`fbe_lo` 是 First BE 第一個為 1 的 lane (只有 AR 的第一段可能不是 0)。`cpl_byte_count == exp_bc` 而且 `cpl_lower_addr == exp_la` 才收；不符的整包資料都不寫入，該段標成 terminated、之後的拍回 `SLVERR`，並設 `INT_STATUS.OB_RD_CPL_ERR` (練習 5，A6)。這個檢查保證「寫進 reorder buffer 的資料一定接在前一筆後面」，所以 bridge 可以邊收邊送 R。
+`fbe_lo` 是 First BE 第一個為 1 的 lane (只有 AR 的第一段可能不是 0)。`cpl_byte_count == exp_bc` 而且 `cpl_lower_addr == exp_la` 才收；不符的整包資料都不寫入，該段標成 terminated、之後的拍回 `SLVERR`，並設 [`INT_STATUS.OB_RD_CPL_ERR`](#g-int-status-irq) (練習 5，A6)。這個檢查保證「寫進 reorder buffer 的資料一定接在前一筆後面」，所以 bridge 可以邊收邊送 R。
 
-**Reorder buffer 與 `cpl_ready = 1`**：一段在送 MRd **之前**，就先在 reorder buffer 配好 `len` 個 DW 的位置 (`st_base`，`rb_used` 增加 `len`)。因為資料一定有地方放，bridge 的 `cpl_ready` 恆為 1。這很重要：TL 的 RX parser 是單一路徑，如果 bridge 因為 AXI master 的 `RREADY` 慢而拉低 `cpl_ready`，parser 會停在這個 CplD，排在後面的 Host MWr / MRd (inbound，A4) 也全部出不來，這就是 `docs/architecture.md` G-08 講的 head-of-line blocking。TL 自己也做同樣的事：每個 MRd 握手前，依最壞情況 (每 64B 一個 header) 在 RX buffer 預留 `len + 4×(ceil(len/16)+1)` DW，總量是 "5 cpl / cto (TL requester -> bridge)" 群組的 `rsv_total` (`pcie_tl_requester.sv:117-128`，Stage 1 [L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理) 的「Tag 與預留」)。
+**Reorder buffer 與 `cpl_ready = 1`**：一段在送 MRd **之前**，就先在 reorder buffer 配好 `len` 個 DW 的位置 (`st_base`，`rb_used` 增加 `len`)。因為資料一定有地方放，bridge 的 `cpl_ready` 恆為 1。這很重要：TL 的 RX parser 是單一路徑，如果 bridge 因為 AXI master 的 `RREADY` 慢而拉低 `cpl_ready`，parser 會停在這個 CplD，排在後面的 Host [MWr](learning_guide.md#g-mwr) / MRd ([inbound](#g-outbound-inbound)，A4) 也全部出不來，這就是 `docs/architecture.md` G-08 講的 [head-of-line blocking](#g-hol)。TL 自己也做同樣的事：每個 MRd 握手前，依最壞情況 (每 64B 一個 header) 在 RX buffer 預留 `len + 4×(ceil(len/16)+1)` DW，總量是 "5 cpl / cto (TL requester -> bridge)" 群組的 `rsv_total` (`pcie_tl_requester.sv:117-128`，Stage 1 [L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理) 的「Tag 與預留」)。
 
 **R 的順序 (D-04)**：輸出指標 (`outp`) 永遠指向 segment table 裡最舊、還沒讀完的一段，從 reorder buffer 讀出它的 `len` 拍之後才換下一段。
 - 同一個 `ARID`：依 AR 順序，這是 AXI 的強制規則。
 - 不同 `ARID`：AXI 允許亂序，但這個 bridge **不亂序、不交錯**。全部依 AR 順序永遠合法，硬體只需要一條環狀 buffer 和一個輸出指標。代價是 head-of-line blocking：前面那筆讀取慢，後面的讀取即使資料到齊也要等 (例 1、例 3)。
 - 段內邊收邊送：只要 `out < rcv` 就可以送，不必等整段收齊。
 - `RLAST`：AR 最後一段的最後一拍。每個 AR 剛好送 `ARLEN+1` 拍。
-- `RRESP` (spec 6.7)：正常資料 `OKAY`；poisoned CplD 的資料照給但 `SLVERR`；段被終止之後的拍 `RDATA=0`，UR 回 `DECERR`，CA、Completion Timeout、link down、Byte Count / Lower Address 不符回 `SLVERR`。錯誤的部分留到 A6。這一課的 test 全部是 `OKAY`。
-- `ARCACHE`、`ARPROT`、`ARLOCK`、`ARQOS` 被接受但忽略 (spec 1.3)，不影響 MRd (MRd 的 TC、Attr 永遠是 0)。
+- `RRESP` (spec 6.7)：正常資料 `OKAY`；[poisoned](learning_guide.md#g-poisoned) CplD 的資料照給但 `SLVERR`；段被終止之後的拍 `RDATA=0`，[UR](learning_guide.md#g-ur) 回 `DECERR`，[CA](learning_guide.md#g-ca)、Completion Timeout、link down、Byte Count / Lower Address 不符回 `SLVERR`。錯誤的部分留到 A6。這一課的 test 全部是 `OKAY`。
+- [`ARCACHE`](#g-cache-prot)、`ARPROT`、`ARLOCK`、`ARQOS` 被接受但忽略 (spec 1.3)，不影響 MRd (MRd 的 TC、Attr 永遠是 0)。
 
 **一段什麼時候釋放** (附錄 C RD-1)：所有拍都讀出，**而且**它的 Tag 已經不在 tag map 裡 (`st_tlive=0`)，最舊的指標 `freep` 才前進。後一個條件是為了錯誤情況：一段被終止 (例如 Byte Count 不符) 之後，TL 仍可能交來同一個 Tag 的後續 CplD，直到 `cpl_last`。如果那時這個位置已經配給新的段，遲到的資料就會寫進新段。`ARREADY` 是 flop，等於「下一拍 AR 佇列還有空位」(RD-11)。AR 佇列只有 2 項，切段器拿不到 segment table 的空項時，佇列很快就滿，`ARREADY` 就掉下 (例 3)。
 
@@ -1113,7 +1259,7 @@ rcv  > 0 :  exp_bc = 4*(len - rcv)                                            �
 
 | DW | 欄位 | Bits | 值 | 意義 |
 |---|---|---|---|---|
-| DW0 `20000020` | Fmt / Type | 31:29 / 28:24 | `001` / `00000` | 4DW header、無資料、Memory → MRd 4DW (速查表的 `20`) |
+| DW0 `20000020` | [Fmt / Type](learning_guide.md#g-fmt-type) | 31:29 / 28:24 | `001` / `00000` | 4DW header、無資料、Memory → MRd 4DW (速查表的 `20`) |
 | | TC / TD / EP / Attr | 22:20 / 15 / 14 / 13:12 | 0 / 0 / 0 / 0 | TC0，沒有 Relaxed Ordering / No Snoop |
 | | Length | 9:0 | `0x020` | 32 DW = 128 bytes = MRRS |
 | DW1 `010000ff` | Requester ID | 31:16 | `0100` | DUT 自己：Bus 1 Dev 0 Fn 0 (`cfg_completer_id`) |
@@ -1152,7 +1298,7 @@ CplD #1 逐 bit：
 | | TC / TD / EP / Attr | 22:20 / 15 / 14 / 13:12 | 0 / 0 / 0 / 0 | 沒有 digest，不是 poisoned |
 | | Length | 9:0 | `0x010` | 這包帶 16 DW |
 | DW1 `00000080` | Completer ID | 31:16 | `0000` | Host (RC) |
-| | Status / BCM | 15:13 / 12 | `000` / 0 | SC |
+| | Status / BCM | 15:13 / 12 | `000` / 0 | [SC](learning_guide.md#g-cpl-status) |
 | | Byte Count | 11:0 | `0x080` | 128：整個 S0 還剩 128 byte (這是第一包，所以就是 S0 的總數) |
 | DW2 `01000040` | Requester ID / Tag | 31:16 / 15:8 | `0100` / `00` | 回給 DUT 的 Tag 0 = S0 |
 | | Lower Address | 6:0 | `0x40` | 第一個 byte 在 `...2040`，`0x2040 & 0x7F = 0x40` |
@@ -1181,7 +1327,7 @@ CplD #1 逐 bit：
 | 2 | 1 → S1 | 16 | 64 | `0x40` | 0 | 4×16 = 64 | `0x20C0 & 0x7F` = `0x40` | 1 (64 ≤ 64) | [32..47]，S1 收齊 |
 | 3 | 0 → S0 | 16 | 64 | `0x00` | 16 | 4×(32−16) = 64 | `0x10 + 16` 取 5 bit = 0 → `0x00` (位址 `0x2080`) | 1 | [16..31]，S0 收齊 |
 
-注意 #3 的 Byte Count 64 的意義是「S0 還剩 64 byte」，不是「這包的長度」。兩者剛好相等，是因為 #3 是 S0 的最後一包。`rx` 的 eop (1494 ns) 到 `cpl_sop` (1514 ns) 差 20 ns，就是 TL 的 store-and-forward。`cpl_ready` 一直是 1。
+注意 #3 的 Byte Count 64 的意義是「S0 還剩 64 byte」，不是「這包的長度」。兩者剛好相等，是因為 #3 是 S0 的最後一包。`rx` 的 [eop](learning_guide.md#g-sop-eop) (1494 ns) 到 `cpl_sop` (1514 ns) 差 20 ns，就是 TL 的 store-and-forward。`cpl_ready` 一直是 1。
 
 **R：資料到了也要等** (D-04)：
 
@@ -1332,7 +1478,7 @@ S1 在 2634 ns 就收齊了，但第一個 R beat 要等 S0 的第一包 (2918 n
 
 ### 對應 RTL
 
-- `rtl/axi/pcie_axi_ob_rd.sv:174-188`：AR 握手 (`ar_fire`) 與接受時的檢查 (`OB_EN`、INCR、`ARSIZE`、跨 4KB、ATU miss)；`:197` `seg_max = min(32 << mrrs, 256)` 在 AR 握手那一拍算好存進 AR 佇列。
+- `rtl/axi/pcie_axi_ob_rd.sv:174-188`：AR 握手 (`ar_fire`) 與接受時的檢查 ([`OB_EN`](#g-ob-ib-en)、INCR、`ARSIZE`、跨 4KB、ATU miss)；`:197` `seg_max = min(32 << mrrs, 256)` 在 AR 握手那一拍算好存進 AR 佇列。
 - `rtl/axi/pcie_axi_ob_rd.sv:249-257`：切段器：`a_len = min(剩餘, seg_max)`、`a_last`、配置條件 `alloc = 有 AR && seg_room && rb_room`；`:262` 第一段的 First BE 用 `lane_mask` (`pcie_axi_pkg.sv:58`)；`pcie_axi_ob_rd.sv:280` 段長 1 時 Last BE = `0000`。
 - `rtl/axi/pcie_axi_ob_arb.sv:79`：讀寫段同時在等時交替 (`pick_rd`)；`:132-140` `A_HDR_R` 保持 MRd 直到 `req_ready`；`:172-178` MRd 的 `req_*` 欄位；`:185` `rs_tag = req_tag`。
 - `rtl/pcie_tl_requester.sv:87-97`：TL 選編號最小的空 Tag；`:117-128` RX 預留 `cpl_rsv(len)`。
@@ -1394,11 +1540,11 @@ R：S0 的 32 拍都在 `rcv` 之後，`RDATA = 0`、`RRESP = 10` (SLVERR)；S1 
 ## A4. Inbound (Host 存取 BAR0 -> M_AXI)
 
 **目標**:
-- 看懂 Host 對 BAR0 的 MWr / MRd 在 link RX 上的樣子 (就是 Stage 1 [L2](learning_guide.md#l2-completer-rc-讀寫-bar0-mwr--mrd--cpld) 的 completer 方向)，以及 TL target 介面 `tgt_*` 怎麼把它拆成「一個 DW 一次」的握手。
-- 看到 BAR0 offset 換成 `IB_BASE` + offset 的 SoC 位址，每個 DW 變成一筆單拍 AXI 交易 (`AxLEN=0`、`AxSIZE=2`、INCR、ID 0)，`WSTRB` 就是那個 DW 的 Byte Enable，`AxPROT` / `AxCACHE` 來自 `IB_AXI_ATTR`。
-- 看懂 `IB_WR_MAX = 1` (每筆寫入等 B 才收下一個 DW) 和 `IB_RD_MAX = 8` (讀取可以 pipeline 8 筆)。
-- 看懂讀回來的 DW 由 TL completer 組成 CplD 回給 Host，Byte Count / Lower Address 和 Stage 1 [L3](learning_guide.md#l3-completion-拆分-mps--rcb--byte-count--lower-address) 是同一套。
-- 在波形上看到規則 IB-1：MRd 要等它之前的寫入都收到 B 才發 AR，所以一定讀到新值。
+- 看懂 [Host](learning_guide.md#g-rc) 對 [BAR0](learning_guide.md#g-bar) 的 [MWr](learning_guide.md#g-mwr) / [MRd](learning_guide.md#g-mrd) 在 link RX 上的樣子 (就是 Stage 1 [L2](learning_guide.md#l2-completer-rc-讀寫-bar0-mwr--mrd--cpld) 的 [completer](learning_guide.md#g-requester-completer) 方向)，以及 [TL](learning_guide.md#g-tl) target 介面 [`tgt_*`](#g-tl-if) 怎麼把它拆成「一個 [DW](learning_guide.md#g-dw) 一次」的[握手](#g-handshake)。
+- 看到 BAR0 offset 換成 [`IB_BASE`](#g-ib-base) + offset 的 [SoC](#g-soc-noc) 位址，每個 DW 變成一筆單拍 [AXI](#g-axi4) 交易 (`AxLEN=0`、`AxSIZE=2`、[INCR](#g-burst)、ID 0)，[`WSTRB`](#g-wstrb) 就是那個 DW 的 [Byte Enable](learning_guide.md#g-be)，[`AxPROT`](#g-cache-prot) / `AxCACHE` 來自 `IB_AXI_ATTR`。
+- 看懂 [`IB_WR_MAX = 1`](#g-ib-max) (每筆寫入等 B 才收下一個 DW) 和 `IB_RD_MAX = 8` (讀取可以 pipeline 8 筆)。
+- 看懂讀回來的 DW 由 TL completer 組成 [CplD](learning_guide.md#g-cpl) 回給 Host，[Byte Count](learning_guide.md#g-byte-count) / [Lower Address](learning_guide.md#g-lower-address) 和 Stage 1 [L3](learning_guide.md#l3-completion-拆分-mps--rcb--byte-count--lower-address) 是同一套。
+- 在波形上看到規則 [IB-1](#g-ib-1)：MRd 要等它之前的寫入都收到 B 才發 [AR](#g-axi-channels)，所以一定讀到新值。
 
 **跑法**:
 ```tcsh
@@ -1413,7 +1559,7 @@ grep LINK_MON pcie_axi_ib_order_test_1.log | grep -v -E "CFG|tag=0[0-8] " | head
 grep -E "IB_SB|AXI_SLV" pcie_axi_ib_*_test_1.log
 ```
 
-`ib_wr` 用在例 1、例 2、練習 1、2；`ib_rd` 用在例 3、例 4、練習 3、4；`ib_order` 用在例 5、練習 5。Host 送的 TLP 在 log 是 `RC -> DUT : MWR` / `MRD` (Requester ID `0000`)，DUT 回的 CplD 是 `DUT -> RC : CPLD ... req_id=0000`。列舉用掉 Tag 00–08，所以 Host 對 BAR0 的第一筆交易是 Tag `09`；`grep -v -E "CFG|tag=0[0-8] "` 就是把列舉的 Config 交易和它們的 Completion 濾掉。結尾的 `[IB_SB]` 印出 inbound scoreboard 的統計 (`tgt_wr` 次數、被丟棄的寫入、最多同時 outstanding 的寫 / 讀)，`[AXI_SLV]` 印出 M_AXI slave 收到的交易數。
+`ib_wr` 用在例 1、例 2、練習 1、2；`ib_rd` 用在例 3、例 4、練習 3、4；`ib_order` 用在例 5、練習 5。Host 送的 [TLP](learning_guide.md#g-tlp) 在 log 是 `RC -> DUT : MWR` / `MRD` ([Requester ID](learning_guide.md#g-bdf) `0000`)，DUT 回的 CplD 是 `DUT -> RC : CPLD ... req_id=0000`。[列舉](learning_guide.md#g-enumeration)用掉 [Tag](learning_guide.md#g-tag) 00–08，所以 Host 對 BAR0 的第一筆交易是 Tag `09`；`grep -v -E "CFG|tag=0[0-8] "` 就是把列舉的 Config 交易和它們的 Completion 濾掉。結尾的 `[IB_SB]` 印出 [inbound](#g-outbound-inbound) scoreboard 的統計 (`tgt_wr` 次數、被丟棄的寫入、最多同時 [outstanding](#g-outstanding) 的寫 / 讀)，`[AXI_SLV]` 印出 [M_AXI](#g-s-axi-m-axi) slave 收到的交易數。
 
 **先開哪些 Verdi 群組**:
 - "4 Link RX (RC -> DUT)"：Host 的 MWr / MRd。
@@ -1425,7 +1571,7 @@ grep -E "IB_SB|AXI_SLV" pcie_axi_ib_*_test_1.log
 
 ### 背景
 
-**Host 存取 BAR0**：列舉完成後 BAR0 = `0xF000_0000`、4 KB (Stage 1 [L1](learning_guide.md#l1-configuration-與-enumeration))。Host 寫 BAR0 用 MWr (Posted，沒有 Completion)，讀用 MRd (Non-Posted，DUT 一定要回 CplD)。Stage 1 的 TB 把 TL 的 target 介面接到一塊 BAR 記憶體模型；Stage 2 換成 `u_ib`，Host 存取 BAR0 就變成 SoC 上的 M_AXI 交易，所以 BAR0 可以對應到 SoC 的 DDR 或某一組周邊暫存器。這是很多 PCIe Endpoint 讓 Host 直接看到 SoC 記憶體的作法。
+**Host 存取 BAR0**：列舉完成後 BAR0 = `0xF000_0000`、4 KB (Stage 1 [L1](learning_guide.md#l1-configuration-與-enumeration))。Host 寫 BAR0 用 MWr ([Posted](learning_guide.md#g-posted)，沒有 Completion)，讀用 MRd ([Non-Posted](learning_guide.md#g-non-posted)，DUT 一定要回 CplD)。Stage 1 的 TB 把 TL 的 target 介面接到一塊 BAR 記憶體模型；Stage 2 換成 `u_ib`，Host 存取 BAR0 就變成 SoC 上的 M_AXI 交易，所以 BAR0 可以對應到 SoC 的 DDR 或某一組周邊暫存器。這是很多 PCIe [Endpoint](learning_guide.md#g-ep) 讓 Host 直接看到 SoC 記憶體的作法。
 
 **TL target 介面的行為** (spec 7.1；這些都是 Stage 1 TL 原本的行為，bridge 只能配合)：
 
@@ -1433,18 +1579,18 @@ grep -E "IB_SB|AXI_SLV" pcie_axi_ib_*_test_1.log
 |---|---|
 | 寫入 | MWr 的**每個 DW** 做一次 `tgt_wr` 握手。`tgt_wr_addr` = BAR0 內的 offset (DW 對齊)。第一個 DW 用 First BE、最後一個用 Last BE、中間 `1111`。BE 可能是 `0000` (zero-length write) |
 | 寫入的 back-pressure | `tgt_wr_ready=0` 時 RX parser 停在這個 MWr，排在後面的所有 TLP (包含 outbound 讀取的 CplD) 都出不來 |
-| 讀取位址 | Completer 依 MPS 對齊的區塊把 MRd 分成 chunk，每個 chunk 連續發出最多 `mps_dw` 個 `tgt_rd` 握手，不等資料。chunk 之間 `tgt_rd_valid` 會掉下 |
+| 讀取位址 | Completer 依 [MPS](learning_guide.md#g-mps) 對齊的區塊把 MRd 分成 chunk，每個 chunk 連續發出最多 `mps_dw` 個 `tgt_rd` 握手，不等資料。chunk 之間 `tgt_rd_valid` 會掉下 |
 | 讀取資料 | `tgt_rdata_valid` 沒有 back-pressure，必須依位址發出的順序回來，一拍最多一筆 |
-| 讀取一律整個 DW | `tgt_rd` 沒有 BE。BE 只影響 CplD 的 Byte Count / Lower Address。zero-length read 也會發一次 `tgt_rd` (G-19) |
-| 錯誤 | target 介面沒有錯誤輸入，completer 只會回 SC 或 UR (UR 是 TL 自己判定的，例如不支援的請求)，不會回 CA (G-22) |
+| 讀取一律整個 DW | `tgt_rd` 沒有 BE。BE 只影響 CplD 的 Byte Count / Lower Address。zero-length read 也會發一次 `tgt_rd` ([G-19](#g-doc-ids)) |
+| 錯誤 | target 介面沒有錯誤輸入，completer 只會回 [SC](learning_guide.md#g-cpl-status) 或 [UR](learning_guide.md#g-ur) (UR 是 TL 自己判定的，例如不支援的請求)，不會回 [CA](learning_guide.md#g-ca) (G-22) |
 
 **位址轉換** (spec 7.2)：`m_axi_awaddr / m_axi_araddr = {IB_BASE[31:12], tgt_addr[11:0]}` (`BAR0_SIZE_LOG2 = 12`)，bit[1:0] 清成 0。UVM 環境的 `IB_BASE = 0x4000_0000`，所以 BAR0 offset `0x204` → `0x4000_0204`。位址在 `tgt_*` 握手那一拍組好並鎖存，`AxPROT` / `AxCACHE` 也在同一拍從 `IB_AXI_ATTR` 鎖存 (附錄 C IB-b)，因為 AXI 要求 `VALID` 期間內容不變。
 
 **寫入** (spec 7.3)：
-- `tgt_wr_be == 0000`：接受 (`tgt_wr_ready=1`) 並丟棄，不發 AXI 交易。`CTRL.IB_EN = 0` 時也接受並丟棄，另外設 `INT_STATUS.IB_DISABLED`。
+- `tgt_wr_be == 0000`：接受 (`tgt_wr_ready=1`) 並丟棄，不發 AXI 交易。[`CTRL.IB_EN = 0`](#g-ob-ib-en) 時也接受並丟棄，另外設 [`INT_STATUS.IB_DISABLED`](#g-int-status-irq)。
 - 其餘：鎖進深度 1 的 AW / W 暫存，`awvalid` 和 `wvalid` 同時拉起，各自保持到自己的 `ready`。AXI4 允許 AW 和 W 任意先後，B 必須在 AW 和 W 都握手之後。`WSTRB = tgt_wr_be`，`WLAST = 1`。
 - `wr_out` (outstanding 的寫入數) 在 **`tgt_wr` 握手那一拍**加 1、B 握手時減 1。`tgt_wr_ready = (wr_out < IB_WR_MAX) && AW/W 暫存可用`，和讀取的狀態無關。
-- **為什麼 `IB_WR_MAX` 預設是 1**：PCIe 規定 Posted 不可以越過 Posted。AXI 對同一個 `AWID` 只保證 B 依 AW 順序回來，不保證打到**不同 slave** 的寫入實際生效的先後 (例如 Host 先寫資料到 DDR、再寫一個旗標到周邊暫存器，兩筆同時在 interconnect 裡時旗標可能先生效)。每筆寫入等 B 才發下一筆，順序就由 B 保證。代價是吞吐量受 slave 的 AW→B 延遲限制 (附錄 C IB-f：slave 永遠 ready 時每 DW 3 cycle)。BAR0 只對應單一 slave 時可以調大 (D-13)。
+- **為什麼 `IB_WR_MAX` 預設是 1**：PCIe 規定 Posted 不可以越過 Posted。AXI 對同一個 [`AWID`](#g-axi-id) 只保證 B 依 AW 順序回來，不保證打到**不同 slave** 的寫入實際生效的先後 (例如 Host 先寫資料到 DDR、再寫一個旗標到周邊暫存器，兩筆同時在 interconnect 裡時旗標可能先生效)。每筆寫入等 B 才發下一筆，順序就由 B 保證。代價是吞吐量受 slave 的 AW→B 延遲限制 (附錄 C IB-f：slave 永遠 ready 時每 DW 3 cycle)。BAR0 只對應單一 slave 時可以調大 (D-13)。
 
 **AXI 屬性 `IB_AXI_ATTR`** (offset `0x030`，UVM 初始化寫 `0x02`)：
 - `AxPROT[2:0]`：bit 0 = 1 表示 privileged、bit 1 = 1 表示 non-secure、bit 2 = 1 表示 instruction access。預設 `010` = unprivileged、non-secure、data。Host 來的存取不應該被當成 secure 的存取。
@@ -1454,11 +1600,11 @@ grep -E "IB_SB|AXI_SLV" pcie_axi_ib_*_test_1.log
 - 每個 `tgt_rd` 握手發一筆 AR (`arlen=0`、`arid=0`)。最多 `IB_RD_MAX = 8` 筆 outstanding (`rd_out`)。全部用同一個 ID，AXI 保證同 ID 的 R 依 AR 順序回來，剛好符合 `tgt_rdata`「依序、沒有 Tag」的要求。
 - 回傳來源佇列：每個被接受的 `tgt_rd` 推入一項 (`AXI` = 已發 AR，或 `SYN` = `IB_EN=0` 時的合成回應)，`tgt_rdata_valid` 只由佇列的頭產生，所以合成回應不會插隊 ([A6](#a6-錯誤回報-decerr--slverr-int_status-irq))。
 - 每次讀取都是整個 DW，即使 Host 只讀 1 byte 或做 zero-length read。**整合限制**：SoC 若把 read-to-clear、pop-on-read 的暫存器放在 BAR0 對應的範圍，Host 的 byte 讀取也會觸發副作用，bridge 看不到 BE，無法避免。
-- `rresp != OKAY` 時，回給 Host 的仍然是 SC 的 CplD，資料換成 `IB_ERR_RDATA` (預設全 1)，因為 TL 沒有回 Completer Abort 的路徑 (D-05、A6)。
+- [`rresp != OKAY`](#g-resp) 時，回給 Host 的仍然是 SC 的 CplD，資料換成 [`IB_ERR_RDATA`](#g-ib-err-rdata) (預設全 1)，因為 TL 沒有回 Completer Abort 的路徑 (D-05、A6)。
 
-**CplD 回 Host**：由 TL 的 completer 產生，bridge 不經手。completer 在一個 chunk 的資料都回來後才送該 chunk 的 CplD (store-and-forward)，chunk 在 MPS 對齊的邊界切 (這個環境 MPS = 256B = 64 DW)，Byte Count / Lower Address 的算法就是 Stage 1 [L3](learning_guide.md#l3-completion-拆分-mps--rcb--byte-count--lower-address) 例 1。
+**CplD 回 Host**：由 TL 的 completer 產生，bridge 不經手。completer 在一個 chunk 的資料都回來後才送該 chunk 的 CplD ([store-and-forward](#g-store-forward))，chunk 在 MPS 對齊的邊界切 (這個環境 MPS = 256B = 64 DW)，Byte Count / Lower Address 的算法就是 Stage 1 [L3](learning_guide.md#l3-completion-拆分-mps--rcb--byte-count--lower-address) 例 1。
 
-**規則 IB-1** (spec 7.4，ordering 的整體整理見 [A5](#a5-ordering-與-flush-read))：PCIe 規定 MRd 不可以越過同方向較早的 MWr，所以 Host「先寫後讀」一定要讀到新值。TL 的 RX parser 一次處理一個 TLP，所以在 `tgt_*` 上，較早的 MWr 的所有 `tgt_wr` 一定早於較晚的 MRd 的第一個 `tgt_rd_valid`。但 AXI 的寫 channel 和讀 channel 之間沒有順序：AXI 規定 master 若需要讀寫的順序，必須等寫入的 B 回來再發讀取。所以：
+**規則 IB-1** (spec 7.4，[ordering](learning_guide.md#g-ordering) 的整體整理見 [A5](#a5-ordering-與-flush-read))：PCIe 規定 MRd 不可以越過同方向較早的 MWr，所以 Host「先寫後讀」一定要讀到新值。TL 的 RX parser 一次處理一個 TLP，所以在 `tgt_*` 上，較早的 MWr 的所有 `tgt_wr` 一定早於較晚的 MRd 的第一個 `tgt_rd_valid`。但 AXI 的寫 channel 和讀 channel 之間沒有順序：AXI 規定 master 若需要讀寫的順序，必須等寫入的 B 回來再發讀取。所以：
 
 > 一個讀取 chunk 的 `tgt_rd`，要等「它出現時已被接受的所有寫入」都收到 B 才接受。
 > ```
@@ -1474,7 +1620,7 @@ grep -E "IB_SB|AXI_SLV" pcie_axi_ib_*_test_1.log
 以下時間、位址、資料都來自 Verilator 跑 seed 1 的結果 (`clk` 週期 4 ns，列表的讀法見[怎麼使用](#怎麼使用)的「怎麼讀課文的列表」)。
 
 **關於 VCS 上的數值**：VCS 的亂數序列不同，時間點、寫入的資料、M_AXI slave 的 `AWREADY` / `WREADY` / `ARREADY` 隨機空拍與 B / R 的延遲都會不一樣。由 sequence 固定、VCS 上相同的部分：`ib_wr` 開頭 16 筆 1 DW 寫入的位址 (`0x200`、`0x204`… `0x23C`) 和 BE (`0000` 到 `1111` 依序)；`ib_rd` 的 directed 部分 (`0x104` 讀 128 DW、`0x000` 讀 256 DW、`0x3C0` 讀 100 DW、`0x500`–`0x50C` 四筆 byte 讀取、`0x600` 的 zero-length read、`0x604` 的 2 DW 讀取)；`IB_BASE`、`IB_AXI_ATTR`。`ib_wr` 的多 DW 寫入和 `ib_order` 的位址、長度是隨機的。在 Verdi 裡找事件：
-- Host 的 TLP：在 "4 Link RX (RC -> DUT)" 找 `rx_sop=1` 而且 `rx_data[31:24] = 40` (3DW MWr) 或 `00` (3DW MRd)，DW2 就是 `F000_0xxx`。
+- Host 的 TLP：在 "4 Link RX (RC -> DUT)" 找 `rx_sop=1` 而且 `rx_data[31:24] = 40` ([3DW](learning_guide.md#g-header) MWr) 或 `00` (3DW MRd)，DW2 就是 `F000_0xxx`。
 - M_AXI：在 "8 M_AXI write" 找 `awvalid && awready` 而且 `awaddr = 4000_0xxx` (同一個 offset)；讀取在 "9 M_AXI read" 找 `arvalid && arready`。
 - DUT 的 CplD：在 "3 Link TX (DUT -> RC)" 找 `tx_sop=1` 而且 `tx_data = 4a00xxxx`，DW2[15:8] 是 Host 的 Tag。
 
@@ -1494,7 +1640,7 @@ grep -E "IB_SB|AXI_SLV" pcie_axi_ib_*_test_1.log
 
 | DW (第二個 MWr) | 欄位 | Bits | 值 | 意義 |
 |---|---|---|---|---|
-| DW0 `40000001` | Fmt / Type / Length | 31:29 / 28:24 / 9:0 | `010` / `00000` / 1 | 3DW 帶資料的 MWr，1 DW |
+| DW0 `40000001` | [Fmt / Type](learning_guide.md#g-fmt-type) / [Length](learning_guide.md#g-length) | 31:29 / 28:24 / 9:0 | `010` / `00000` / 1 | 3DW 帶資料的 MWr，1 DW |
 | DW1 `00000a01` | Requester ID / Tag | 31:16 / 15:8 | `0000` / `0a` | RC。MWr 是 Posted，Tag 不會被用來配對 |
 | | Last BE / First BE | 7:4 / 3:0 | `0000` / `0001` | Length 1，只有 First BE 有意義：只寫 byte 0 |
 | DW2 `f0000204` | Address [31:2] | 31:2 | `0xF000_0204` | BAR0 offset `0x204` |
@@ -1540,7 +1686,7 @@ Host 的 Tag `19`：`40000002 / 0000193f / f00006c0 / f65600c2 / 79b57a96`。Len
 
 - 兩個 DW 變成兩筆獨立的單拍 AXI 寫入。第二筆 `WSTRB = 0011` = Last BE，只寫 `0x6C4`、`0x6C5` 兩個 byte。
 - 第二個 DW 的 `tgt_wr` 要等第一筆的 B (3130 ns)，在 3134 ns 才握手：每個 DW 都是一次完整的 AW→B 來回。
-- 這個 MWr 在 link 上 2086 ns 就收完了 (log 的 `LINK_MON` 時間)，但到 3034 ns 才交到 `tgt_*`：它前面有 Tag `0a`–`18` 的 15 筆 1 DW 寫入，每筆都要等自己的 B。2086 ns 時 `tgt_*` 才做到 offset `0x220` (2006 ns 握手)，`0x224`–`0x23C` 的 7 筆還排在它前面，它只能在 TL 的 RX buffer 裡等。`rx_ready` 一直是 1，Host 不會感覺到；能限制 Host 送多少寫入的是 TL 宣告的 Posted credit (Stage 1 [L5](learning_guide.md#l5-flow-control-credits))。
+- 這個 MWr 在 link 上 2086 ns 就收完了 (log 的 `LINK_MON` 時間)，但到 3034 ns 才交到 `tgt_*`：它前面有 Tag `0a`–`18` 的 15 筆 1 DW 寫入，每筆都要等自己的 B。2086 ns 時 `tgt_*` 才做到 offset `0x220` (2006 ns 握手)，`0x224`–`0x23C` 的 7 筆還排在它前面，它只能在 TL 的 RX buffer 裡等。`rx_ready` 一直是 1，Host 不會感覺到；能限制 Host 送多少寫入的是 TL 宣告的 Posted [credit](learning_guide.md#g-credit) (Stage 1 [L5](learning_guide.md#l5-flow-control-credits))。
 - 同一個 test 最後 Host 讀回整個 BAR0：MRd Tag `31` 在 link 上 46270 ns 就收下了，但 `tgt_rd_valid` 到 66894 ns 才拉起，第一個 `tgt_rd` 握手在 66946 ns：MRd 不能越過前面的 MWr，TL 的 RX parser 要先把前面所有 MWr 的 DW 交完 (最後一個 `tgt_wr` 在 66866 ns)；接著 IB-1 再等最後那筆寫入的 B (66898 ns 那一行 `wr_ahead=1`，66942 ns B 握手)，66946 ns `tgt_rd_ready` 才變 1。
 
 #### 例 3：byte 讀取：Host 只要 1 byte，M_AXI 讀整個 DW (`pcie_axi_ib_rd_test`)
@@ -1701,10 +1847,10 @@ CplD：`4a000002` (Length 2) / `01000002` (Completer ID `0100`、SC、BC 2) / `0
 ## A5. Ordering 與 flush read
 
 **目標**:
-- 分清楚 Posted (MWr) 和 Non-Posted (MRd) 在 ordering 上的差別，記住 PCIe 的幾條基本規則：MRd 不可以越過同方向較早的 MWr、MWr 必須能越過被擋住的 MRd。
-- 能從波形證明 early B 是安全的：B 比 MWr 上 link 早，但 B 之後的讀取在 link 上一定排在 MWr 後面，讀回來的一定是新資料。
-- 了解軟體需要「確定寫到了」時的標準作法 (flush read)，以及它的適用範圍。
-- 在 TL 的仲裁訊號上看到 Stage 1 [L5](learning_guide.md#l5-flow-control-credits) 講的 ordering：`p_pending=1` 時 `sel_np` 不會成立。
+- 分清楚 [Posted](learning_guide.md#g-posted) ([MWr](learning_guide.md#g-mwr)) 和 [Non-Posted](learning_guide.md#g-non-posted) ([MRd](learning_guide.md#g-mrd)) 在 [ordering](learning_guide.md#g-ordering) 上的差別，記住 PCIe 的幾條基本規則：MRd 不可以越過同方向較早的 MWr、MWr 必須能越過被擋住的 MRd。
+- 能從波形證明 [early B](#g-early-b) 是安全的：B 比 MWr 上 link 早，但 B 之後的讀取在 link 上一定排在 MWr 後面，讀回來的一定是新資料。
+- 了解軟體需要「確定寫到了」時的標準作法 ([flush read](#g-flush-read))，以及它的適用範圍。
+- 在 [TL](learning_guide.md#g-tl) 的仲裁訊號上看到 Stage 1 [L5](learning_guide.md#l5-flow-control-credits) 講的 ordering：`p_pending=1` 時 `sel_np` 不會成立。
 
 **跑法**:
 ```tcsh
@@ -1723,18 +1869,18 @@ grep LINK_MON pcie_axi_wr_then_rd_test_1.log | grep -E "MWR|MRD|CPLD" | head -20
 ```
 
 **先開哪些 Verdi 群組**:
-- "1 S_AXI write: AW / W / B" 和 "6 S_AXI read: AR / R"：`bvalid/bready/bid` 和 `arvalid/arready/arid/araddr`，看 B 和下一個 AR 的先後；`rvalid/rready/rdata/rresp/rlast` 看讀回的資料。
+- "1 S_AXI write: AW / W / B" 和 "6 S_AXI read: AR / R"：`bvalid/bready/bid` 和 `arvalid/arready/arid/araddr`，看 B 和下一個 [AR](#g-axi-channels) 的先後；`rvalid/rready/rdata/rresp/rlast` 看讀回的資料。
 - "2 req + wd (bridge -> TL requester)"：`req_valid/req_ready/req_wr/req_addr/req_len`，`req_wr=1` 是 MWr、`req_wr=0` 是 MRd；`p_pending`、`p_valid`。
 - "3 Link TX (DUT -> RC)"：`tx_sop/tx_data`，以及 `u_tl.u_tx.sel_np`。
-- "4 Link RX (RC -> DUT)"：Host 回的 CplD。
+- "4 Link RX (RC -> DUT)"：[Host](learning_guide.md#g-rc) 回的 [CplD](learning_guide.md#g-cpl)。
 - "5 cpl / cto (TL requester -> bridge)"：`cpl_valid/cpl_data/cpl_last`。
-- 建議手動加入 `tb_axi_top/dut/u_tl/u_tx` 的 `state sel_p p_ok np_valid np_ok` (state：0 T_IDLE、1 T_HDR、2 T_DATA)，以及 `tb_axi_top/link_if` 的 `fc_ph_limit fc_ph_cons fc_nph_limit fc_nph_cons` (pcie_axi.rc 沒有 credit 的群組，要自己加)。
+- 建議手動加入 `tb_axi_top/dut/u_tl/u_tx` 的 `state sel_p p_ok np_valid np_ok` (state：0 T_IDLE、1 T_HDR、2 T_DATA)，以及 `tb_axi_top/link_if` 的 `fc_ph_limit fc_ph_cons fc_nph_limit fc_nph_cons` (pcie_axi.rc 沒有 [credit](learning_guide.md#g-credit) 的群組，要自己加)。
 
 ### 背景
 
 **Posted 與 Non-Posted** (Stage 1 [L2](learning_guide.md#l2-completer-rc-讀寫-bar0-mwr--mrd--cpld)、[L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理))：MWr 是 Posted，送出去就結束，沒有 Completion；MRd 是 Non-Posted，一定要等 CplD (或 Cpl 帶錯誤狀態) 回來。所以發送端永遠不知道 MWr 什麼時候「到了」，只知道 MRd 的資料什麼時候回來。
 
-**PCIe 的 ordering 規則** (同一個方向、同一個 Traffic Class、沒有設 Relaxed Ordering / ID-Based Ordering 時；這個 bridge 送出的 TLP 都是 TC0、Attr = 0)：
+**PCIe 的 ordering 規則** (同一個方向、同一個 Traffic Class、沒有設 Relaxed Ordering / ID-Based Ordering 時；這個 bridge 送出的 [TLP](learning_guide.md#g-tlp) 都是 TC0、Attr = 0)：
 
 | 後到的 TLP | 先到的 TLP | 可以越過嗎 | 為什麼 |
 |---|---|---|---|
@@ -1745,21 +1891,21 @@ grep LINK_MON pcie_axi_wr_then_rd_test_1.log | grep -E "MWR|MRD|CPLD" | head -20
 
 這幾條合起來就是 PCIe 的 Producer / Consumer 模型：生產者先寫資料、再寫旗標，消費者讀到旗標之後再讀資料，一定看到新資料。
 
-**AXI 的 ordering**：AXI 的讀和寫是獨立的 channel，彼此之間沒有任何順序保證，即使是同一個 ID。master 如果需要「讀到剛剛寫的值」，必須先等到該寫入的 B，再送 AR (spec 8 的 O-4：B 之前送出的 AR 可能讀到新值也可能讀到舊值)。所以 B 的意義就是「之後的讀取一定看得到這筆寫入」。
+**[AXI](#g-axi4) 的 ordering**：AXI 的讀和寫是獨立的 channel，彼此之間沒有任何順序保證，即使是同一個 ID。[master](#g-s-axi-m-axi) 如果需要「讀到剛剛寫的值」，必須先等到該寫入的 B，再送 AR (spec 8 的 O-4：B 之前送出的 AR 可能讀到新值也可能讀到舊值)。所以 B 的意義就是「之後的讀取一定看得到這筆寫入」。
 
 **Early B 為什麼安全** (spec 5.5、8 的 O-2、O-3)：
-1. B 在該 burst 所有 MWr 的 header 都在 TL 的 P 佇列裡 (或已送出) 之後才產生 ([A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b))。
-2. master 收到 B 才送 AR，所以這個讀取產生的 MRd 在 `req_*` 上的握手一定比所有 MWr 晚。
+1. B 在該 [burst](#g-burst) 所有 MWr 的 [header](learning_guide.md#g-header) 都在 TL 的 P 佇列裡 (或已送出) 之後才產生 ([A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b))。
+2. master 收到 B 才送 AR，所以這個讀取產生的 MRd 在 [`req_*`](#g-tl-if) 上的[握手](#g-handshake)一定比所有 MWr 晚。
 3. TL 的 TX 仲裁：只要 P 佇列裡有 header (`p_pending=1`)，就不送任何 NP (`pcie_tl_tx.sv:149-150`)。所以 MRd 在 link 上一定排在這些 MWr 後面。
 4. Link 和 Host 端都遵守「MRd 不可越過 MWr」，Host 先處理寫入，讀取的 CplD 帶回來的就是新資料。
 
 這個論證不依賴 bridge 的仲裁方式 (`ob_arb` 讀寫交替)，只依賴「B 在 header 握手之後」。
 
-**Flush read**：軟體需要確定寫入真的到了 Host (例如要通知 Host 去讀這塊資料) 時，PCIe 的慣用作法是寫完之後對同一個目標做一次讀取，等讀取的資料回來。因為 MRd 不會越過前面的 MWr，讀取完成就代表前面的寫入都已經被目的地處理。Host 端的驅動程式寫 Endpoint 的暫存器之後讀一次同一個裝置，也是同一個道理 (方向相反)。適用範圍和限制 (spec 5.5)：
+**Flush read**：軟體需要確定寫入真的到了 Host (例如要通知 Host 去讀這塊資料) 時，PCIe 的慣用作法是寫完之後對同一個目標做一次讀取，等讀取的資料回來。因為 MRd 不會越過前面的 MWr，讀取完成就代表前面的寫入都已經被目的地處理。Host 端的驅動程式寫 [Endpoint](learning_guide.md#g-ep) 的暫存器之後讀一次同一個裝置，也是同一個道理 (方向相反)。適用範圍和限制 (spec 5.5)：
 - 讀取必須經過同一個 bridge、送到同一個目標。如果軟體收到 B 之後改用別的路徑 (GPIO、另一條匯流排上的 doorbell) 通知 Host，Host 可能在 MWr 到達之前就去讀，看到舊值。正確順序是：寫 → 等 B → 經過 bridge 讀同一塊記憶體、等 R → 再用別的路徑通知。
-- B 之後如果 link down，TL 會清掉佇列中的 MWr，資料遺失而 AXI 端不知道，唯一的線索是 `INT_STATUS.LINK_DOWN`。
+- B 之後如果 [link down](learning_guide.md#g-link-up)，TL 會清掉佇列中的 MWr，資料遺失而 AXI 端不知道，唯一的線索是 [`INT_STATUS.LINK_DOWN`](#g-int-status-irq)。
 
-**這個 TL 的實作 (比規格嚴格)**：Stage 1 [L5](learning_guide.md#l5-flow-control-credits) 講過，TL 的 TX 只要 `p_pending=1` 就不送 NP，即使那筆 NP 比 P 早進佇列，即使 P 是因為 payload 還沒齊或 credit 不夠才不能送 (架構書 6.4、G-08)。「P 越過較早的 NP」是規格允許 (而且要求做得到) 的，所以結果合法，代價是 MRd 可能等很久 (例 4)。Completion 則用 `cpl_p_ahead` 只等它出現之前已排入的 P (L5)。Bridge 內部，`ob_arb` 一次只提出一筆請求並保持到握手，讀寫交替 (`pcie_axi_ob_arb.sv:79-80`)。
+**這個 TL 的實作 (比規格嚴格)**：Stage 1 [L5](learning_guide.md#l5-flow-control-credits) 講過，TL 的 TX 只要 `p_pending=1` 就不送 NP，即使那筆 NP 比 P 早進佇列，即使 P 是因為 payload 還沒齊或 credit 不夠才不能送 (架構書 6.4、[G-08](#g-doc-ids))。「P 越過較早的 NP」是規格允許 (而且要求做得到) 的，所以結果合法，代價是 MRd 可能等很久 (例 4)。Completion 則用 `cpl_p_ahead` 只等它出現之前已排入的 P (L5)。Bridge 內部，`ob_arb` 一次只提出一筆請求並保持到握手，讀寫交替 (`pcie_axi_ob_arb.sv:79-80`)。
 
 ### 真實例子
 
@@ -1799,18 +1945,18 @@ grep LINK_MON pcie_axi_wr_then_rd_test_1.log | grep -E "MWR|MRD|CPLD" | head -20
 
 | TLP | DW | 欄位 | 值 | 意義 |
 |---|---|---|---|---|
-| MWr | DW0 `40000001` | Fmt/Type / Length | `010`/`00000` / 1 | 3DW MWr，1 DW |
-| | DW1 `0100000f` | Req ID / Tag / Last BE / First BE | `0100` / `00` / `0000` / `1111` | Length 1，Last BE 為 0 |
+| MWr | DW0 `40000001` | [Fmt/Type](learning_guide.md#g-fmt-type) / [Length](learning_guide.md#g-length) | `010`/`00000` / 1 | 3DW MWr，1 [DW](learning_guide.md#g-dw) |
+| | DW1 `0100000f` | Req ID / [Tag](learning_guide.md#g-tag) / [Last BE](learning_guide.md#g-be) / First BE | `0100` / `00` / `0000` / `1111` | Length 1，Last BE 為 0 |
 | | DW2 `10000100` | Address | `0x1000_0100` | 視窗 0：`0x8000_0100 → 0x0_1000_0100` |
 | MRd | DW0 `00000001` | Fmt/Type / Length | `000`/`00000` / 1 | 3DW MRd，不帶資料 |
 | | DW1 `0100000f` | Req ID / Tag / BE | `0100` / `00` / `0000`/`1111` | 讀取的 Tag 由 TL 配置，這次是 0 |
 | | DW2 `10000100` | Address | `0x1000_0100` | 同一個位址 |
 | CplD | DW0 `4a000001` | Fmt/Type / Length | `010`/`01010` / 1 | CplD |
-| | DW1 `00000004` | Completer ID / Status / BC | `0000` / SC / 4 | TB 的 Host 模型用 ID `0000` |
+| | DW1 `00000004` | [Completer ID](learning_guide.md#g-bdf) / Status / BC | `0000` / [SC](learning_guide.md#g-cpl-status) / 4 | TB 的 Host 模型用 ID `0000` |
 | | DW2 `01000000` | Req ID / Tag / LA | `0100` / `00` / `00` | 配對到 DUT 的 tag 0 |
 | | data | | `3fbac94a` | = 剛才寫的值 |
 
-順序：`wd_last` 1366 → B 1374 (同一個 edge MWr 的 DW0 被 link 收下，MWr 的 eop 在 1386) → AR 1382 → MRd 在 `req` 上 1394 握手 → MRd 在 link 上 1402–1410，排在 MWr (eop 1386) 之後 → CplD 回來 → R 1550 讀到 `3fbac94a`。這個例子 TX 很閒，MWr 幾乎一到就送，看不出 early B 的提早量；例 2、3 讓 link 變慢。
+順序：`wd_last` 1366 → B 1374 (同一個 edge MWr 的 DW0 被 link 收下，MWr 的 [eop](learning_guide.md#g-sop-eop) 在 1386) → AR 1382 → MRd 在 `req` 上 1394 握手 → MRd 在 link 上 1402–1410，排在 MWr (eop 1386) 之後 → CplD 回來 → R 1550 讀到 `3fbac94a`。這個例子 TX 很閒，MWr 幾乎一到就送，看不出 early B 的提早量；例 2、3 讓 link 變慢。
 
 #### 例 2：B 比 MWr 送完還早，MRd 在 TL 裡等 (`pcie_axi_wr_then_rd_test`，第 0 組)
 
@@ -1837,7 +1983,7 @@ grep LINK_MON pcie_axi_wr_then_rd_test_1.log | grep -E "MWR|MRD|CPLD" | head -20
 
 - B (1770) 的時候，MWr 才剛被 TX 選中，DW0 都還沒被 link 收下；MWr 在 link 上要到 1970 ns 才送完 (3 + 8 = 11 DW，`tx_ready` 25%)。
 - MRd 在 1790 ns 進入 TL，`np_valid=1` 一直等到 TX 送完 MWr 才被選 (1974 ns)。這裡 MWr 的 header 已經被 TX 取走 (`p_pending` 在 1770 ns 就是 0)，MRd 等的是 TX 本身 (TX 一次只送一個 TLP)。link 上的順序是 MWr (1778–1970) → MRd (1994–2026)。
-- CplD 的 Byte Count `0x20` = 32 bytes，Lower Address `00`，payload 第一個 DW `262623ac` = 第 0 拍的 `wdata`。R 的 8 拍和 W 的 8 拍完全相同。
+- CplD 的 [Byte Count](learning_guide.md#g-byte-count) `0x20` = 32 bytes，[Lower Address](learning_guide.md#g-lower-address) `00`，payload 第一個 DW `262623ac` = 第 0 拍的 `wdata`。R 的 8 拍和 W 的 8 拍完全相同。
 
 對照第 5 組 (等 40 拍才讀，`awaddr=8000a140`、9 拍)：`wd_last` 4962 ns，TX 在 4966 ns 選中 MWr，B 4970 ns，這時 `tx_ready=0`，MWr 的 DW0 到 5002 ns 才被收下，eop 5110 ns；AR 在 5138 ns，比 MWr 送完還晚，MRd 在 link 上 5158–5178 ns。B 一樣比 MWr 上 link 早 (早 32 ns 連第一個 DW 都還沒送)，但因為等了 40 拍，AR 到的時候 MWr 已經離開 TL。兩種情況讀回來的都是新資料。
 
@@ -1874,7 +2020,7 @@ grep LINK_MON pcie_axi_wr_then_rd_test_1.log | grep -E "MWR|MRD|CPLD" | head -20
 | 1954 ns | W：`0x4000_0F4C`、1 DW | 2178 / 2194 ns | `40000001` / `01000002` |
 | 1974 ns | W：`0x4000_0F50`、1 DW | 2206 / 2326 ns | `40000001` / `0100000f` |
 
-(R3、R4 在 1946、1966 ns 握手，它們的 MRd 分別在 3042 ns 和 19182 ns 才送完；2334 ns 有一個 DUT 自己的 CplD 插進來，它回應的是 RC 讀 BAR0 的請求。)
+(R3、R4 在 1946、1966 ns 握手，它們的 MRd 分別在 3042 ns 和 19182 ns 才送完；2334 ns 有一個 DUT 自己的 CplD 插進來，它回應的是 RC 讀 [BAR0](learning_guide.md#g-bar) 的請求。)
 
 - **規則有遵守**：R2 在 W `0x3BA0` 之後握手，link 上也在它之後 (2746 > 2074)。所有「比某個 W 晚進 TL 的 R」在 link 上都排在那個 W 後面。
 - **P 越過 NP**：R1 比 W `0x3BA0`、`0xF48`、`0xF4C`、`0xF50` 都早進 TL，卻在它們全部送完之後才送 (2438 ns)。這是規格允許的，也正是 TL「`p_pending=1` 就不送 NP」的結果 (只要有 W 在 P 佇列，R1 就不會被選)。最後一個 W 在 2202 ns 離開 P 佇列 (`p_pending` 變 0) 之後，R1 還要等 TX 把這個 W 送完 (2326 ns)，再讓 2330 ns 被選中的 CplD 先走 (Completion 在仲裁裡排第一，`pcie_tl_tx.sv:147-148`)，2430 ns 才 `sel_np=1`。
@@ -1883,8 +2029,8 @@ grep LINK_MON pcie_axi_wr_then_rd_test_1.log | grep -E "MWR|MRD|CPLD" | head -20
 #### 這兩個 test 檢查什麼
 
 - `pcie_axi_smoke_test` (`pcie_axi_vseqs.sv:623-641`)：`axi_write` 會等到 B 才返回，接著 `axi_read` 同一個位址，檢查 `RDATA == WDATA`；最後 `check_wr_in_host` 檢查 Host 記憶體、`check_rd_vs_host` 檢查讀取和 Host 記憶體一致。
-- `pcie_axi_wr_then_rd_test` (`pcie_axi_dir_vseqs.sv:681-730`)：48 組，每組寫 1..16 拍、等 `{0,1,2,5,10,40}` 拍、讀同一個位址，檢查 B 是 `OKAY`，並逐拍比較讀回的資料 (只比較 WSTRB 有寫的 byte)，錯誤訊息標籤是 `AXI_O3`。最後一段用 `hold_tx` 檢查「B 回來時 `ob_sb.mwr_log` 裡還沒有這個 MWr」，放開之後「剛好多 1 個 MWr」，再檢查 Host 記憶體。
-- 另外每個 test 都有 outbound scoreboard 比對每個 MWr / MRd 和 AXI 交易 (log 結尾的 `outbound scoreboard` 摘要)。
+- `pcie_axi_wr_then_rd_test` (`pcie_axi_dir_vseqs.sv:681-730`)：48 組，每組寫 1..16 拍、等 `{0,1,2,5,10,40}` 拍、讀同一個位址，檢查 B 是 [`OKAY`](#g-resp)，並逐拍比較讀回的資料 (只比較 [WSTRB](#g-wstrb) 有寫的 byte)，錯誤訊息標籤是 `AXI_O3`。最後一段用 `hold_tx` 檢查「B 回來時 `ob_sb.mwr_log` 裡還沒有這個 MWr」，放開之後「剛好多 1 個 MWr」，再檢查 Host 記憶體。
+- 另外每個 test 都有 [outbound](#g-outbound-inbound) scoreboard 比對每個 MWr / MRd 和 AXI 交易 (log 結尾的 `outbound scoreboard` 摘要)。
 
 ### 在波形上觀察
 
@@ -1933,7 +2079,7 @@ Verilator：`tx_ready` 從 32714 到 32950 ns 為 0 (32954 ns 才變 1)；`tx_va
 Verilator：(a) W `0x4000_3BA0` 在 1906 ns 握手，R2 (`0x1_2000_2AE8`) 在 1926 ns；link 上 W 1994–2074 ns，R2 2746–2818 ns。(b) 4358–4470 ns：`p_pending=1`、`p_valid=1`、`p_ok=0` (PH 用完：`fc_ph_limit=0f`、`fc_ph_cons=0f`)，TL 只要 `p_pending=1` 就不選 NP (`pcie_tl_tx.sv:149-150`)，即使那個 MWr 比 MRd 晚進 TL。這比規格嚴格 (規格只禁止 NP 越過較早的 P)，但「P 越過 NP」是允許的，所以結果合法。這個 test 全部隨機，VCS 上的時間、位址、哪一個 MRd 被擋都會不同，要用上面的方法自己找。
 </details>
 
-**練習 5**：SoC 上的軟體用這個 bridge 把一塊 4KB 的資料寫到 Host 記憶體，然後透過一條 GPIO 通知 Host「資料好了」。這樣安全嗎？如果不安全，軟體最少要多做什麼？
+**練習 5**：[SoC](#g-soc-noc) 上的軟體用這個 bridge 把一塊 [4KB](#g-4kb-boundary) 的資料寫到 Host 記憶體，然後透過一條 GPIO 通知 Host「資料好了」。這樣安全嗎？如果不安全，軟體最少要多做什麼？
 <details><summary>答案</summary>
 
 方法：問自己「GPIO 通知的時候，MWr 是不是一定已經被 Host 處理」。B 只代表 MWr 已交給 TL 排隊 ([A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b) 例 5：B 的時候 4 個 MWr 裡有 3 個連 `tx_sop` 都還沒出現)，GPIO 不經過 PCIe，和 MWr 之間沒有任何 ordering。
@@ -1945,11 +2091,11 @@ Verilator：(a) W `0x4000_3BA0` 在 1906 ns 握手，R2 (`0x1_2000_2AE8`) 在 19
 ## A6. 錯誤回報 (DECERR / SLVERR, INT_STATUS, irq)
 
 **目標**:
-- 知道 AXI 和 PCIe 回報錯誤的方式有什麼不同，以及 bridge 怎麼把每一種 PCIe 側的結果變成 AXI 的 `BRESP` / `RRESP`：什麼時候是 `DECERR`、什麼時候是 `SLVERR`。
-- 在波形上看到「被拒絕的交易」也一定完整結束：寫入照樣收下全部 W beat 才回 B，讀取照樣回滿 `arlen+1` 拍，而且一個 TLP 都不送。
-- 看懂讀取的逐拍 `RRESP`：一個 burst 被切成幾段時，response 在段的邊界改變；poisoned CplD 只影響它自己的那幾個 DW，而且資料照給。
-- 看懂 Completion Timeout 在 bridge 這一層的樣子：R 一直等到 `cto_valid` 才出來，排在後面的讀取跟著等。
-- 會讀 `INT_STATUS` / `INT_ENABLE` / `irq`，以及只記錄第一個錯誤的 `OB_ERR_ADDR` / `OB_ERR_INFO`，並在 APB 上看到 W1C 清除、「同一拍設定優先」。
+- 知道 [AXI](#g-axi4) 和 PCIe 回報錯誤的方式有什麼不同，以及 bridge 怎麼把每一種 PCIe 側的結果變成 AXI 的 [`BRESP`](#g-resp) / `RRESP`：什麼時候是 `DECERR`、什麼時候是 `SLVERR`。
+- 在波形上看到「被拒絕的交易」也一定完整結束：寫入照樣收下全部 W [beat](#g-beat) 才回 B，讀取照樣回滿 `arlen+1` 拍，而且一個 [TLP](learning_guide.md#g-tlp) 都不送。
+- 看懂讀取的逐拍 `RRESP`：一個 [burst](#g-burst) 被切成幾段時，response 在段的邊界改變；[poisoned](learning_guide.md#g-poisoned) [CplD](learning_guide.md#g-cpl) 只影響它自己的那幾個 [DW](learning_guide.md#g-dw)，而且資料照給。
+- 看懂 [Completion Timeout](learning_guide.md#g-cto) 在 bridge 這一層的樣子：R 一直等到 `cto_valid` 才出來，排在後面的讀取跟著等。
+- 會讀 [`INT_STATUS`](#g-int-status-irq) / `INT_ENABLE` / `irq`，以及只記錄第一個錯誤的 [`OB_ERR_ADDR`](#g-ob-err) / `OB_ERR_INFO`，並在 [APB](#g-apb) 上看到 [W1C](#g-w1c) 清除、「同一拍設定優先」。
 
 **跑法**:
 ```tcsh
@@ -1976,7 +2122,7 @@ grep -E "AXI_HOST|AXI_CTO" pcie_axi_rd_cto_test_1.log
 - "1 S_AXI write: AW / W / B"：`awaddr/awburst/awsize/awlen`、`wvalid/wready/wlast`、`bvalid/bready/bid/bresp`。
 - "6 S_AXI read: AR / R"：`araddr/arid/arlen`、`rvalid/rready/rid/rdata/rresp/rlast`，逐拍看 `rresp`。
 - "2 req + wd (bridge -> TL requester)"：`req_valid`。被拒絕的交易在這裡一個 `req_valid` 都不會有。
-- "3 Link TX (DUT -> RC)" 與 "4 Link RX (RC -> DUT)"：bridge 送出的 MRd，以及 Host 回的 Cpl (UR)、poisoned CplD。
+- "3 Link TX (DUT -> RC)" 與 "4 Link RX (RC -> DUT)"：bridge 送出的 [MRd](learning_guide.md#g-mrd)，以及 [Host](learning_guide.md#g-rc) 回的 Cpl ([UR](learning_guide.md#g-ur))、poisoned CplD。
 - "5 cpl / cto (TL requester -> bridge)"：`cpl_status`、`cpl_poisoned`、`cpl_byte_count`、`cpl_lower_addr`、`cto_valid`、`cto_tag`、`exp_bc`、`exp_la`。
 - "10 APB / interrupts"：`psel/penable/pwrite/paddr/pwdata/pstrb/prdata`、`int_status_q`、`int_enable_q`。
 - "11 TL errors / configuration"：`err_ur`、`err_unexp_cpl`、`err_poisoned`、`err_cpl_timeout`。
@@ -1989,20 +2135,20 @@ grep -E "AXI_HOST|AXI_CTO" pcie_axi_rd_cto_test_1.log
 
 **1. 兩邊的錯誤模型不一樣**
 
-AXI 的錯誤是「每筆交易自己帶著」的：寫入一個 burst 回一個 `BRESP`，讀取每一拍各有一個 `RRESP`。不論 response 是什麼，交易都要照協定走完：slave 要把這個 burst 的 W beat 全部收下才回 B (B 必須在最後一個 W 握手之後)，讀取一定回滿 `arlen+1` 拍、最後一拍 `RLAST=1`，AXI 沒有「提早結束 burst」的機制。
+AXI 的錯誤是「每筆交易自己帶著」的：寫入一個 burst 回一個 `BRESP`，讀取每一拍各有一個 `RRESP`。不論 response 是什麼，交易都要照協定走完：[slave](#g-s-axi-m-axi) 要把這個 burst 的 W beat 全部收下才回 B (B 必須在最後一個 W [握手](#g-handshake)之後)，讀取一定回滿 `arlen+1` 拍、最後一拍 `RLAST=1`，AXI 沒有「提早結束 burst」的機制。
 
 PCIe 則分三種情況 (見 Stage 1 [L6](learning_guide.md#l6-錯誤處理-ur--malformed--poisoned)、[L7](learning_guide.md#l7-completion-timeout))：
-- **Posted (MWr)**：沒有 Completion。Host 那邊就算丟掉了，requester 也不會從 TLP 得知 (只能靠對方送 ERR Message / AER 回報給 RC 的軟體)。所以 bridge 的寫入錯誤全部來自 bridge 自己發現的事 (位址、burst 型式、link、BME)。
-- **Non-Posted (MRd)**：Completion 的 Status 欄位 (DW1[15:13]) 告訴你結果：`000` SC、`001` UR、`010` CRS、`100` CA。CplD 的 EP bit (DW0[14]) 表示資料已經壞了 (poisoned)。
-- **Completion 一直沒來**：由 requester 的 Completion Timeout 判定 (TL 的 `cto_valid`)。
+- **[Posted](learning_guide.md#g-posted) ([MWr](learning_guide.md#g-mwr))**：沒有 Completion。Host 那邊就算丟掉了，[requester](learning_guide.md#g-requester-completer) 也不會從 TLP 得知 (只能靠對方送 ERR Message / AER 回報給 RC 的軟體)。所以 bridge 的寫入錯誤全部來自 bridge 自己發現的事 (位址、burst 型式、link、[BME](learning_guide.md#g-command))。
+- **[Non-Posted](learning_guide.md#g-non-posted) (MRd)**：Completion 的 Status 欄位 (DW1[15:13]) 告訴你結果：`000` [SC](learning_guide.md#g-cpl-status)、`001` UR、`010` CRS、`100` [CA](learning_guide.md#g-ca)。CplD 的 EP bit (DW0[14]) 表示資料已經壞了 (poisoned)。
+- **Completion 一直沒來**：由 requester 的 Completion Timeout 判定 ([TL](learning_guide.md#g-tl) 的 `cto_valid`)。
 
 Bridge 的做法是三層：(1) 當下用 AXI response 告訴 master 這筆交易失敗；(2) 把事件記在 sticky 的 `INT_STATUS`，第一個錯誤的位址與 ID 記在 `OB_ERR_ADDR` / `OB_ERR_INFO`，給軟體事後查；(3) `INT_ENABLE` 打開的位元會拉 `irq`。
 
 **2. `DECERR` 和 `SLVERR` 怎麼選** (spec 4.3、6.7)
 
-AXI 的 `DECERR` 是「這個位址沒有 slave」(通常由 interconnect 的 default slave 回)，`SLVERR` 是「交易到了 slave，但 slave 回報錯誤」。這個 bridge 的規則：
-- `DECERR`：**位址沒有人認領**。兩種情況：ATU 沒有任何視窗命中 (bridge 自己就是一個小位址解碼器)；Host 回 UR (或保留的 status 值)。UR 在 PCI 的語意就是 Master Abort，沒有裝置認領這個位址，TL 也因此在 Configuration Space 設 Status.Received Master Abort。
-- `SLVERR`：其餘全部。不支援的 burst、`OB_EN=0`、跨 4KB、link down、BME=0、CA (裝置認領了但拒絕)、CRS (對 Memory 請求是違規)、poisoned 資料、Completion Timeout、Byte Count / Lower Address 不符。
+AXI 的 `DECERR` 是「這個位址沒有 slave」(通常由 [interconnect](#g-soc-noc) 的 default slave 回)，`SLVERR` 是「交易到了 slave，但 slave 回報錯誤」。這個 bridge 的規則：
+- `DECERR`：**位址沒有人認領**。兩種情況：[ATU](#g-atu) 沒有任何視窗命中 (bridge 自己就是一個小位址解碼器)；Host 回 UR (或保留的 status 值)。UR 在 PCI 的語意就是 Master Abort，沒有裝置認領這個位址，TL 也因此在 [Configuration Space](learning_guide.md#g-config-space) 設 Status.Received Master Abort。
+- `SLVERR`：其餘全部。不支援的 burst、[`OB_EN=0`](#g-ob-ib-en)、跨 [4KB](#g-4kb-boundary)、[link down](learning_guide.md#g-link-up)、BME=0、CA (裝置認領了但拒絕)、CRS (對 Memory 請求是違規)、poisoned 資料、Completion Timeout、[Byte Count](learning_guide.md#g-byte-count) / [Lower Address](learning_guide.md#g-lower-address) 不符。
 
 這樣軟體看到 `DECERR` 就知道「ATU 沒設好，或 Host 那邊沒有這個位址」，看到 `SLVERR` 就知道「位址有人，但這次失敗了」。
 
@@ -2010,7 +2156,7 @@ AXI 的 `DECERR` 是「這個位址沒有 slave」(通常由 interconnect 的 de
 
 | 事件 | 在哪裡發現 | 有沒有 TLP | AXI response | `INT_STATUS` | `OB_ERR_INFO.CODE` |
 |---|---|---|---|---|---|
-| `OB_EN=0`、`AxBURST` 不是 INCR、`AxSIZE>2`、多拍 narrow、跨 4KB | AW / AR 握手那一拍 | 無 | 寫：B `SLVERR`；讀：全部拍 `SLVERR` | bit 2 `OB_UNSUP` | 1 |
+| `OB_EN=0`、`AxBURST` 不是 INCR、`AxSIZE>2`、多拍 [narrow](#g-narrow)、跨 4KB | [AW](#g-axi-channels) / AR 握手那一拍 | 無 | 寫：B `SLVERR`；讀：全部拍 `SLVERR` | bit 2 `OB_UNSUP` | 1 |
 | ATU miss | AW / AR 握手那一拍 | 無 | 寫：B `DECERR`；讀：全部拍 `DECERR` | bit 3 `OB_WR_ATU_MISS` / bit 4 `OB_RD_ATU_MISS` | 2 |
 | 要送 MWr / MRd 時 link down 或 BME=0；寫入 burst 進行中 link 曾掉下 | `ob_arb` / 產生 B 時 | 不送 | `SLVERR` | bit 5 `OB_WR_NOT_READY` / bit 6 `OB_RD_NOT_READY` | 3 ([A7](#a7-link-down-與-bus-master-enable)) |
 | Host 回 UR (`001`) 或保留的 status | 該 Cpl 的 `cpl_sop` | MRd 已送 | 該段還沒收到的拍 `DECERR`，`RDATA=0` | bit 7 `OB_RD_UR` | 4 |
@@ -2023,9 +2169,9 @@ AXI 的 `DECERR` 是「這個位址沒有 slave」(通常由 interconnect 的 de
 
 幾個共通的規則：
 - **前五項在握手那一拍就決定**，優先序由上而下 (`OB_EN` → burst → size → 4KB → ATU)。所以一個 FIXED burst 即使位址也不在任何視窗裡，回的是 `SLVERR` 而不是 `DECERR` (例 2)。
-- **被拒絕的寫入**：W beat 全部收下後丟掉，不進 W buffer；最後一拍收下時推一個「無資料的 eob 項目」到段佇列，讓 B 在 AW 的順序裡出來。**被拒絕的讀取**：在 segment table 佔一個 `nodata` 段，輪到它時送出 `arlen+1` 拍 `RDATA=0` 和對應的 response。兩者都不會擾亂其他交易的回應順序。
+- **被拒絕的寫入**：W beat 全部收下後丟掉，不進 W buffer；最後一拍收下時推一個「無資料的 eob 項目」到段佇列，讓 B 在 AW 的順序裡出來。**被拒絕的讀取**：在 [segment table](#g-segment) 佔一個 `nodata` 段，輪到它時送出 `arlen+1` 拍 `RDATA=0` 和對應的 response。兩者都不會擾亂其他交易的回應順序。
 - **讀取的「剩下的拍」**：bridge 是邊收邊出 ([A3](#a3-outbound-讀取-ar---mrd-mrrs-cpld-組回-依-ar-順序回-r))，出錯之前已經收到的 DW 可能已經以 `OKAY` 送出。所以一個 burst 只要有任何一拍不是 `OKAY`，master 就應該把整個 burst 當作失敗。
-- **Poisoned 例外**：poisoned 不會終止段，只把那一個 TLP 的 DW 標成「壞」(reorder buffer 每個 word 多一個 bit)，後面的 CplD 照常收。這和 TL 的做法一致：poisoned CplD 照常交付、`cpl_poisoned=1`、Tag 照常釋放 ([L6](learning_guide.md#l6-錯誤處理-ur--malformed--poisoned))。
+- **Poisoned 例外**：poisoned 不會終止段，只把那一個 TLP 的 DW 標成「壞」([reorder buffer](#g-reorder-buffer) 每個 word 多一個 bit)，後面的 CplD 照常收。這和 TL 的做法一致：poisoned CplD 照常交付、`cpl_poisoned=1`、[Tag](learning_guide.md#g-tag) 照常釋放 ([L6](learning_guide.md#l6-錯誤處理-ur--malformed--poisoned))。
 
 **4. `INT_STATUS`、`INT_ENABLE` 與 `irq`** (spec 9.1、10.2，附錄 C R-5、R-7)
 
@@ -2040,7 +2186,7 @@ AXI 的 `DECERR` 是「這個位址沒有 slave」(通常由 interconnect 的 de
 | 6 | `OB_RD_NOT_READY` | 14 | `IB_RD_ERR` | | |
 | 7 | `OB_RD_UR` | 15 | `IB_DISABLED` | | |
 
-- 每一個 bit 都是 **sticky、W1C**：事件 (一拍的脈衝) 把它設成 1，之後一直保持，直到軟體對 `INT_STATUS` (offset `0x010`) 寫 1 清除。寫 0 不影響。W1C 也受 `PSTRB` 遮罩：`pstrb[1]=0` 時 bit 8..15 寫 1 也清不掉。
+- 每一個 bit 都是 **sticky、W1C**：事件 (一拍的脈衝) 把它設成 1，之後一直保持，直到軟體對 `INT_STATUS` (offset `0x010`) 寫 1 清除。寫 0 不影響。W1C 也受 [`PSTRB`](#g-pstrb) 遮罩：`pstrb[1]=0` 時 bit 8..15 寫 1 也清不掉。
 - **同一拍設定優先**：同一個 edge 上「事件要設」和「軟體要清」同一個 bit，結果是 1。否則軟體可能把剛發生、還沒讀到的事件清掉 (例 6 的最後一段)。
 - `TL_*` 五個 bit 直接來自 TL 的 `err_*` 脈衝 (Stage 1 [L6](learning_guide.md#l6-錯誤處理-ur--malformed--poisoned)、L7 看過的那幾條線)。注意 Host 回 UR Completion **不會**讓 `err_ur` 跳：TL 的 `err_ur` 是「DUT 當 completer 收到不支援的請求」，DUT 收到 UR Completion 時 TL 只設 Configuration Space 的 Status.Received Master Abort。所以 bridge 另外用 `OB_RD_UR` 記錄這件事。
 - `LINK_UP` 在 reset 後第一次 link up 也會設 (reset 後把「上一拍的 `link_up`」當成 0)。TB 的初始化序列最後會把 `INT_STATUS` 全部清掉，並把 `INT_ENABLE` 設成 `3FFFFF` (全部打開)。所以除了 `pcie_axi_irq_test`，其他 test 第一個錯誤一發生 `irq` 就變 1，而且因為沒有人清，會一直維持到 test 結束。
@@ -2054,12 +2200,12 @@ AXI 的 `DECERR` 是「這個位址沒有 slave」(通常由 interconnect 的 de
 | `OB_ERR_INFO` (`0x01C`) | 0 | `VALID` | W1C。1 = 已鎖住 |
 | | 1 | `IS_WRITE` | 1 = 寫入路徑 |
 | | 7:4 | `CODE` | 1 unsup、2 ATU miss、3 not ready、4 UR、5 CA、6 poison、7 CTO、8 link abort、9 cpl err |
-| | 23:8 | `ID` | AXI ID (不足 16 bit 補 0) |
+| | 23:8 | `ID` | [AXI ID](#g-axi-id) (不足 16 bit 補 0) |
 
 - `VALID=0` 時，下一個錯誤會被記下並把 `VALID` 設成 1；`VALID=1` 期間之後的錯誤都不覆蓋 (`INT_STATUS` 照樣設)。軟體寫 `OB_ERR_INFO = 1` (要 `pstrb[0]=1`) 解鎖。解鎖後 ADDR / INFO 保留舊值，直到下一個錯誤。
 - 同一拍「寫 1 解鎖」和「新的錯誤」同時發生：記下新的錯誤，`VALID` 維持 1 (和 `INT_STATUS` 的「設定優先」同一個原則)。
 - 同一拍寫入路徑和讀取路徑都有錯誤時，記寫入路徑的；讀取路徑內部同一拍有多個來源時的優先序：link abort > not ready > Completion 錯誤 > CTO > AR 握手時的檢查。
-- Inbound 有另一組 `IB_ERR_ADDR` / `IB_ERR_INFO` ([A4](#a4-inbound-host-存取-bar0---m_axi))，規則相同。
+- [Inbound](#g-outbound-inbound) 有另一組 `IB_ERR_ADDR` / `IB_ERR_INFO` ([A4](#a4-inbound-host-存取-bar0---m_axi))，規則相同。
 
 **6. 軟體的典型處理順序**：`irq` → 讀 `INT_STATUS` 看是哪一類 → 讀 `OB_ERR_ADDR` / `OB_ERR_INFO` 看是哪一筆 → 寫 `OB_ERR_INFO = 1` 解鎖 → 寫 `INT_STATUS` 清掉處理過的 bit。`irq` 要等 `INT_STATUS & INT_ENABLE` 全部變 0 才會放掉。
 
@@ -2067,7 +2213,7 @@ AXI 的 `DECERR` 是「這個位址沒有 slave」(通常由 interconnect 的 de
 
 以下時間、位址、資料都來自 Verilator 跑 seed 1 的結果 (`clk` 週期 4 ns，列表的讀法見[怎麼使用](#怎麼使用)的「怎麼讀課文的列表」)。
 
-**關於 VCS 上的數值**：VCS 的亂數序列不同，時間、隨機資料、TB 插入的空拍、Host 回 Completion 的延遲都會不一樣。這一課的錯誤交易全部是 sequence 寫死的 (位址、`AxLEN`、`AxBURST`、ID、UR 視窗、哪一個 CplD poisoned、丟掉哪一筆讀取)，所以 TLP 的位址 / Length / BE、Cpl 的 Status / Byte Count / Lower Address、每一拍的 `RRESP`、`INT_STATUS` 的值、`OB_ERR_*` 的內容在 VCS 上都相同。在 Verdi 裡不要找時間，改找事件：
+**關於 VCS 上的數值**：VCS 的亂數序列不同，時間、隨機資料、TB 插入的空拍、Host 回 Completion 的延遲都會不一樣。這一課的錯誤交易全部是 sequence 寫死的 (位址、`AxLEN`、`AxBURST`、ID、UR 視窗、哪一個 CplD poisoned、丟掉哪一筆讀取)，所以 TLP 的位址 / [Length](learning_guide.md#g-length) / [BE](learning_guide.md#g-be)、Cpl 的 Status / Byte Count / Lower Address、每一拍的 `RRESP`、`INT_STATUS` 的值、`OB_ERR_*` 的內容在 VCS 上都相同。在 Verdi 裡不要找時間，改找事件：
 - 錯誤的 AXI 交易：在 "1 S_AXI write: AW / W / B" 或 "6 S_AXI read: AR / R" 用 nWave 的 Search Value 找課文的 `awaddr` / `araddr` (例如 `70000100`、`80004000`)，再確認同一拍 `awvalid && awready` (或 `arvalid && arready`)。
 - Host 回的 UR / poisoned：在 "4 Link RX (RC -> DUT)" 找 `rx_sop=1` 而且 `rx_data` 是 `0a000000` (Cpl) 或 `4a004010` (EP=1 的 CplD)。
 - 狀態位元：在 "10 APB / interrupts" 對 `int_status_q` 找值改變的地方；APB 讀取找 `paddr=010` (INT_STATUS)、`01c` (OB_ERR_INFO)、`018` (OB_ERR_ADDR) 且 `psel && penable`。
@@ -2120,7 +2266,7 @@ ATU 的 4 個視窗 ([A1](#a1-暫存器apb-與-atu-初始化))：`0x8000_0000–
 
 AR 進 AR 佇列後，1550 ns 那一拍被切成一個 `nodata` 段 (`a_nodata=1`，`a_resp=3`)，不佔 reorder buffer，也不會交給 `ob_arb`。20 ns 後 R 就開始出來，16 拍全部是 `DECERR`。
 
-APB 上 TB 怎麼確認 (`p_if --when psel,penable`，`prdata` 是 access phase 那一拍的值)：
+APB 上 TB 怎麼確認 (`p_if --when psel,penable`，`prdata` 是 [access phase](#g-apb-phase) 那一拍的值)：
 
 ```
       1502ns pwrite=0 paddr=010 prdata=00000008       INT_STATUS：bit 3
@@ -2158,12 +2304,12 @@ APB 上 TB 怎麼確認 (`p_if --when psel,penable`，`prdata` 是 access phase 
 - 位址都在視窗 0 裡，但 burst 型式不支援，一律 `SLVERR`、`INT_STATUS` bit 2 (`000004`，1358 ns 起)、`OB_ERR_INFO.CODE=1`。
 - 單拍的 FIXED 也是 `SLVERR`：規則只看 `awburst != INCR`，不管拍數。
 - `awaddr=70000300` 同時是 FIXED 又 ATU miss，回 `SLVERR` (`ob_err_addr_q=70000300 code=1`，2378 ns)，因為 burst 檢查 (第 2 項) 排在 ATU (第 5 項) 前面。
-- `awlock=1` (exclusive access) 照一般寫入執行，回 `OKAY`，永遠不回 `EXOKAY`。
+- `awlock=1` ([exclusive access](#g-exclusive)) 照一般寫入執行，回 `OKAY`，永遠不回 `EXOKAY`。
 - 最後 TB 把 `CTRL.OB_EN` 清成 0，`awid=1a` 的正常 INCR 寫入也回 `SLVERR` (3886 ns)；`OB_EN` 設回 1 之後 `awid=1c` 回 `OKAY`。
 
 #### 例 3：Host 回 UR，RRESP 在段的邊界改變 (`pcie_axi_rd_ur_test`)
 
-這個 test 讓 Host 模型對 `0x1000_4080–0x1000_40FF` 回 UR，並把 `CTRL.MRRS` 設成 128B (32 DW)。第二筆讀取 96 拍 (`araddr=80004000`，`arid=42`)，切成 3 段，只有中間那段落在 UR 視窗裡。
+這個 test 讓 Host 模型對 `0x1000_4080–0x1000_40FF` 回 UR，並把 [`CTRL.MRRS`](#g-ctrl-mrrs) 設成 128B (32 DW)。第二筆讀取 96 拍 (`araddr=80004000`，`arid=42`)，切成 3 段，只有中間那段落在 UR 視窗裡。
 
 ```
 # s_if --when arvalid,arready
@@ -2184,8 +2330,8 @@ APB 上 TB 怎麼確認 (`p_if --when psel,penable`，`prdata` 是 access phase 
 
 | DW | 欄位 | Bits | 值 | 意義 |
 |---|---|---|---|---|
-| DW0 `0a000000` | Fmt / Type / Length | 31:29 / 28:24 / 9:0 | `000` / `01010` / 0 | Cpl，不帶資料 |
-| DW1 `00002080` | Completer ID | 31:16 | `0000` | Host |
+| DW0 `0a000000` | [Fmt / Type](learning_guide.md#g-fmt-type) / Length | 31:29 / 28:24 / 9:0 | `000` / `01010` / 0 | Cpl，不帶資料 |
+| DW1 `00002080` | [Completer ID](learning_guide.md#g-bdf) | 31:16 | `0000` | Host |
 | | Status / BCM / Byte Count | 15:13 / 12 / 11:0 | `001` / 0 / `0x080` | UR，BC = 128 |
 | DW2 `01000100` | Requester ID / Tag / Lower Address | 31:16 / 15:8 / 6:0 | `0100` / `01` / `00` | 回給 DUT 的 tag 1 |
 
@@ -2203,7 +2349,7 @@ APB 上 TB 怎麼確認 (`p_if --when psel,penable`，`prdata` 是 access phase 
       95  2754ns rid=0042 rdata=1a0b4000 rresp=0 rlast=1
 ```
 
-- 無資料的 Cpl 在 `cpl_*` 上也佔一拍：`cpl_sop=cpl_eop=1`、`cpl_data=0`。`cpl_status=1` (UR) 一律視為最後一個 Completion (`cpl_last=1`)。
+- 無資料的 Cpl 在 [`cpl_*`](#g-tl-if) 上也佔一拍：`cpl_sop=cpl_eop=1`、`cpl_data=0`。`cpl_status=1` (UR) 一律視為最後一個 Completion (`cpl_last=1`)。
 - 2430 ns 那一拍 `c_sts_term=1`：段 (`c_seg=2`) 還一個 DW 都沒收 (`c_rcv=0`)，被標成 `term`，`c_term_resp=3` (DECERR)。同一拍 `ev_ur=1`，`INT_STATUS` bit 7 (這個 test 第一筆讀取時就設了，`000080`)，`OB_ERR_*` 記下 `CODE=4`、`ID=42`、位址 `80004080`。注意位址是**第二段**的起點，不是 `ARADDR` (`80004000`)。
 - R：beat 0–31 是第 1 段 (OKAY，2002–2154 ns)；beat 32–63 是第 2 段 (`DECERR`、`RDATA=0`)；beat 64–95 是第 3 段 (OKAY)。第 3 段的資料 2266 ns 就到了，但 R 依 AR 順序、段的順序輸出，所以要等第 2 段在 2430 ns 被終止，2446 ns 才開始送 beat 32。
 - 這筆讀取期間 "11 TL errors / configuration" 的 `err_ur` 一直是 0 (原因見背景 4)。
@@ -2213,7 +2359,7 @@ APB 上 TB 怎麼確認 (`p_if --when psel,penable`，`prdata` 是 access phase 
 
 #### 例 4：Poisoned CplD，只有那 16 個 DW 是 SLVERR (`pcie_axi_rd_poison_test`)
 
-48 拍讀取 (`araddr=80006000`，`arid=61`)，一個 MRd (48 DW 小於 MRRS 512B = 128 DW)。Host 模型 (手動模式) 分成 3 個 16 DW 的 CplD，只有中間那個 EP=1。
+48 拍讀取 (`araddr=80006000`，`arid=61`)，一個 MRd (48 DW 小於 [MRRS](learning_guide.md#g-mrrs) 512B = 128 DW)。Host 模型 (手動模式) 分成 3 個 16 DW 的 CplD，只有中間那個 EP=1。
 
 ```
 # link_if --when tx_valid,tx_ready
@@ -2257,7 +2403,7 @@ APB 上 TB 怎麼確認 (`p_if --when psel,penable`，`prdata` 是 access phase 
 
 #### 例 5：Completion Timeout，以及排在後面的讀取 (`pcie_axi_rd_cto_test`)
 
-Test 先用 CfgWr0 把 Device Control 2 的 Completion Timeout Value 設成 `0001b` (log：`CFGWR0 ... reg=0x068 ... d0=00000001`)。依 [L7](learning_guide.md#l7-completion-timeout)，L = 64 us；TB 的 `CTO_TICK_CYCLES = 4`，所以 L = 256 cycle (log：`completion timeout limit 256 cycles`)，逾時落在 MRd 送出後 (256, 320] cycle，再加最多 32 cycle 的掃描延遲。
+Test 先用 [CfgWr0](learning_guide.md#g-cfg) 把 Device Control 2 的 Completion Timeout Value 設成 `0001b` (log：`CFGWR0 ... reg=0x068 ... d0=00000001`)。依 [L7](learning_guide.md#l7-completion-timeout)，L = 64 us；TB 的 `CTO_TICK_CYCLES = 4`，所以 L = 256 cycle (log：`completion timeout limit 256 cycles`)，逾時落在 MRd 送出後 (256, 320] cycle，再加最多 32 cycle 的掃描延遲。
 
 ```
 # s_if --when arvalid,arready
@@ -2284,11 +2430,11 @@ Test 先用 CfgWr0 把 Device Control 2 的 Completion Timeout Value 設成 `000
 ```
 
 - MRd tag 0 的最後一拍在 1446 ns 被 RC 收下 (TL 的 `np_sent_valid` 也在這一拍)，逾時在 2678 ns：差 1232 ns = 308 cycle，落在 (256, 320] 之內。`cto_valid` 只有一拍，`err_cpl_timeout` 是同一個脈衝。
-- bridge 在 `cto_valid` 那一拍 (`t_hit`：tag map 裡有 tag 0) 把段標成 `term`、`SLVERR`，清掉 tag map 的 tag 0。`INT_STATUS = 100400`：bit 10 `OB_RD_CTO` + bit 20 `TL_CPL_TIMEOUT`，兩個永遠一起出現。
-- **Head-of-line blocking**：r2、r3 的 CplD 在 1942 ns、1658 ns 就已經從 link 進來 (TL 分別在 1962 ns、1678 ns 開始交給 bridge，寫進 reorder buffer)，可是 R 依 AR 的順序輸出，必須等 r 結束。r 的 16 拍 `SLVERR` 在 2694 ns 開始，r2 在 2766 ns、r3 在 2922 ns 才出來，比資料到達晚了 800 ns 以上。這是 D-04「R 不亂序」的代價：一筆讀取在等逾時，後面所有讀取都跟著等。
+- bridge 在 `cto_valid` 那一拍 (`t_hit`：[tag map](#g-tag-map) 裡有 tag 0) 把段標成 `term`、`SLVERR`，清掉 tag map 的 tag 0。`INT_STATUS = 100400`：bit 10 `OB_RD_CTO` + bit 20 `TL_CPL_TIMEOUT`，兩個永遠一起出現。
+- **[Head-of-line blocking](#g-hol)**：r2、r3 的 CplD 在 1942 ns、1658 ns 就已經從 link 進來 (TL 分別在 1962 ns、1678 ns 開始交給 bridge，寫進 reorder buffer)，可是 R 依 AR 的順序輸出，必須等 r 結束。r 的 16 拍 `SLVERR` 在 2694 ns 開始，r2 在 2766 ns、r3 在 2922 ns 才出來，比資料到達晚了 800 ns 以上。這是 [D-04](#g-doc-ids)「R 不亂序」的代價：一筆讀取在等逾時，後面所有讀取都跟著等。
 - r 的資料一個 DW 都沒收到，所以 16 拍全部 `SLVERR`、`RDATA=0`。如果只收到一部分 (Host 只回一半)，前面收到的拍會先以 `OKAY` 送出，剩下的才是 `SLVERR` (練習 4)。
 
-同一個 test 的最後一段是「逾時之後才回」：`arid=73` 的 MRd (tag 0，7002 ns) 在 8054 ns 逾時，R 16 拍 `SLVERR` (8074–8150 ns)；Host 故意晚回的 CplD 在 8618–8690 ns 才進來 (`4a000010 / 00000040 / 01000000`)，TL 判成 Unexpected、丟掉 (`err_unexp_cpl` 8710 ns，`INT_STATUS` 變成 `140400`，多了 bit 18)。接著的同一個讀取 (9194 ns 的 AR) 拿到的是 **tag 1** (`req_tag=01`，9206 ns)：tag 0 還在 TL 的隔離期 (`u_requester.tag_busy=00000001`)，不會配出去 ([L7](learning_guide.md#l7-completion-timeout))。這筆讀取回 `OKAY`。
+同一個 test 的最後一段是「逾時之後才回」：`arid=73` 的 MRd (tag 0，7002 ns) 在 8054 ns 逾時，R 16 拍 `SLVERR` (8074–8150 ns)；Host 故意晚回的 CplD 在 8618–8690 ns 才進來 (`4a000010 / 00000040 / 01000000`)，TL 判成 [Unexpected](learning_guide.md#g-unexp-cpl)、丟掉 (`err_unexp_cpl` 8710 ns，`INT_STATUS` 變成 `140400`，多了 bit 18)。接著的同一個讀取 (9194 ns 的 AR) 拿到的是 **tag 1** (`req_tag=01`，9206 ns)：tag 0 還在 TL 的隔離期 (`u_requester.tag_busy=00000001`)，不會配出去 ([L7](learning_guide.md#l7-completion-timeout))。這筆讀取回 `OKAY`。
 
 `OB_ERR_*` 的「只記第一個」也在這個 test 看得到：TB 在 2994 ns (APB access phase) 解鎖之後，4222 ns 那一行記下第一筆只回一半的讀取 (`ID=0`、`80007400`、`CODE=7`)，之後 5494、6782、8054 ns 又各有一次逾時，`OB_ERR_*` 都沒有變，一直到 10318 ns TB 再解鎖為止。6966 ns TB 用 W1C 把 `INT_STATUS` 全部清掉 (6970 ns 那一行變 0)，`ob_err_vld_q` 仍然是 1：兩者要分別清。
 
@@ -2385,7 +2531,7 @@ Verilator：8 拍 (1370–1478 ns，`awlen=7`)，B 在 1490 ns (3 拍：無資�
 Verilator：log `MRD tag=00 addr=00000000100040a0 len=1 be=0010/0000` (2818 ns)，`CPL sts=1 bc=1 tag=00 la=21 len=0` (3002 ns)。R 只有一拍 `rresp=3` (DECERR)。`OB_ERR_ADDR=800040a1` (單段讀取，段起點就是 `ARADDR`，保留 byte offset)，CODE 4、ID `0x43` (3026 ns)。這些值 VCS 上相同。
 </details>
 
-**練習 4**：`rd_cto_test` 的第二部分讓 Host 在 RCB 上切 Completion，但**扣住最後一個**。找第一筆 (`araddr=80007400`、128 拍、`arid=0`)：(a) 從 log 的 CplD (BC、Length) 算出 bridge 會先送出幾拍 `OKAY`、幾拍 `SLVERR`；(b) 量 MRd 的最後一拍到 `cto_valid` 的時間，確認落在 L7 說的範圍；(c) `OKAY` 的拍是在逾時之前還是之後送出的？
+**練習 4**：`rd_cto_test` 的第二部分讓 Host 在 [RCB](learning_guide.md#g-rcb) 上切 Completion，但**扣住最後一個**。找第一筆 (`araddr=80007400`、128 拍、`arid=0`)：(a) 從 log 的 CplD (BC、Length) 算出 bridge 會先送出幾拍 `OKAY`、幾拍 `SLVERR`；(b) 量 MRd 的最後一拍到 `cto_valid` 的時間，確認落在 L7 說的範圍；(c) `OKAY` 的拍是在逾時之前還是之後送出的？
 <details><summary>答案</summary>
 
 (a) log：MRd tag 1 len 128 (3030 ns)；CplD bc=512 len=32、bc=384 len=32、bc=256 len=48，共 112 DW。最後一個 (BC=64，16 DW) 被扣住，所以 112 拍 `OKAY`、16 拍 `SLVERR`。log 的 `partial completion: 112 OKAY beats, 16 SLVERR` 也這樣印。
@@ -2407,11 +2553,11 @@ VCS 上 Host 的切法 (32 / 32 / 48 或其他) 是隨機的，`OKAY` 的拍數�
 ## A7. Link down 與 Bus Master Enable
 
 **目標**:
-- 知道 Stage 1 的 TL 在 `link_up=0` 時做了什麼 (清空佇列、Tag 表、預留量、credit，截斷正在傳的 TLP)，以及它**不會**做的事：不回 Completion、不給中止指示、`req_ready` 維持 0。
-- 看懂 bridge 怎麼讓 AXI 側永遠不會卡住：寫入用 `link_fell` (`kill_cnt`) 讓進行中的 burst 回 `SLVERR`，已經送出 header 的段一定把 payload 送完；讀取在 `link_up` 下降緣終止所有未完成的段，R 照樣送滿每一拍。
+- 知道 Stage 1 的 [TL](learning_guide.md#g-tl) 在 [`link_up=0`](learning_guide.md#g-link-up) 時做了什麼 (清空佇列、[Tag](learning_guide.md#g-tag) 表、預留量、[credit](learning_guide.md#g-credit)，截斷正在傳的 [TLP](learning_guide.md#g-tlp))，以及它**不會**做的事：不回 [Completion](learning_guide.md#g-cpl)、不給中止指示、`req_ready` 維持 0。
+- 看懂 bridge 怎麼讓 [AXI](#g-axi4) 側永遠不會卡住：寫入用 [`link_fell`](#g-link-fell) (`kill_cnt`) 讓進行中的 [burst](#g-burst) 回 [`SLVERR`](#g-resp)，已經送出 [header](learning_guide.md#g-header) 的段一定把 payload 送完；讀取在 `link_up` 下降緣終止所有未完成的段，R 照樣送滿每一拍。
 - 分清楚 `LINK_DOWN`、`LINK_UP`、`OB_WR_NOT_READY`、`OB_RD_NOT_READY`、`OB_RD_LINK_ABORT` 各自在什麼時候設。
-- 在波形上看到 early B 唯一偵測不到的窗口：B 已經回 `OKAY`，MWr 還在 TL 裡，這時 link 掉下，資料就丟了。
-- 看懂 Bus Master Enable = 0 時為什麼不能等 `req_ready`，以及 bridge 的處理 (`SLVERR` + `NOT_READY`)。
+- 在波形上看到 [early B](#g-early-b) 唯一偵測不到的窗口：B 已經回 `OKAY`，[MWr](learning_guide.md#g-mwr) 還在 TL 裡，這時 link 掉下，資料就丟了。
+- 看懂 [Bus Master Enable](learning_guide.md#g-command) = 0 時為什麼不能等 `req_ready`，以及 bridge 的處理 (`SLVERR` + `NOT_READY`)。
 - 知道 link 或 BME 恢復後不需要軟體介入，以及一個已知限制：link 跳動之後才到的舊 Completion 可能被當成新讀取的資料。
 
 **跑法**:
@@ -2434,10 +2580,10 @@ grep -E "CFGWR0.*reg=0x004" pcie_axi_bme_test_1.log
 **先開哪些 Verdi 群組** (`sim/pcie_axi.rc`):
 - "Clock / reset / link / irq"：`link_up`。每一個例子都先在這裡找 `link_up` 的下降緣。
 - "1 S_AXI write: AW / W / B"、"6 S_AXI read: AR / R"：`bresp`、逐拍的 `rresp`。
-- "1b Outbound write internals (segments, link_fell)"：`seg_cnt`、`inflight` (已收 AW、還沒產生 B 的 burst 數)、`kill_cnt` (要失敗的最舊 burst 數)、`failed`、`hd_fail`。
+- "1b Outbound write internals (segments, link_fell)"：`seg_cnt`、`inflight` (已收 [AW](#g-axi-channels)、還沒產生 B 的 burst 數)、`kill_cnt` (要失敗的最舊 burst 數)、`failed`、`hd_fail`。
 - "2 req + wd (bridge -> TL requester)"：`req_valid/req_ready`、`wd_valid/wd_ready/wd_last`、`p_pending`。
-- "3 Link TX (DUT -> RC)"、"4 Link RX (RC -> DUT)"：哪些 MWr / MRd 真的上了 link，Host 回的 CplD。
-- "5 cpl / cto (TL requester -> bridge)"：`cpl_*`、`u_requester.rsv_total`。
+- "3 Link TX (DUT -> RC)"、"4 Link RX (RC -> DUT)"：哪些 MWr / [MRd](learning_guide.md#g-mrd) 真的上了 link，[Host](learning_guide.md#g-rc) 回的 CplD。
+- "5 cpl / cto (TL requester -> bridge)"：[`cpl_*`](#g-tl-if)、`u_requester.rsv_total`。
 - "10 APB / interrupts"：`int_status_q`。
 - "11 TL errors / configuration"：`cfg_bus_master_en`、`err_unexp_cpl`。
 - 建議手動加入：
@@ -2450,22 +2596,22 @@ grep -E "CFGWR0.*reg=0x004" pcie_axi_bme_test_1.log
 
 **1. TL 在 link down 時做什麼** (架構書 9.3)
 
-`link_up` 是 TL 的輸入，代表下面的 Data Link Layer 已經 up、flow control 初始化完成。Stage 1 的課都在 `link_up=1` 之後進行；`link_up=0` 時 TL 會：
-- 清空所有佇列：requester 的 P header / P data / NP FIFO、RX buffer；三個 FSM 回 idle。
+`link_up` 是 TL 的輸入，代表下面的 [Data Link Layer](learning_guide.md#g-dll) 已經 up、flow control 初始化完成。Stage 1 的課都在 `link_up=1` 之後進行；`link_up=0` 時 TL 會：
+- 清空所有佇列：[requester](learning_guide.md#g-requester-completer) 的 P header / P data / [NP](learning_guide.md#g-non-posted) FIFO、RX buffer；三個 FSM 回 idle。
 - 清除 Tag 表與 RX 預留量 (`rsv_total` 回 0，見 [L3](learning_guide.md#l3-completion-拆分-mps--rcb--byte-count--lower-address) 的預留公式)；credit 計數回初值 ([L5](learning_guide.md#l5-flow-control-credits))。
 - `rx_ready=0`；正在送的 TX TLP 和正在交給應用端的 Completion 被截斷，沒有 EOP。
 - `req_ready=0` ([L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理)：`req_ready` 要求 `link_up && bus_master_en`)。
 - **不會**再有任何 Completion，也**不會**產生「讀取被中止」的指示：架構書 R-04 要求應用端自己觀察 `link_up`。
-- Configuration Space **不重置**：BME、MPS、Bus / Device Number 都保留。PCIe 規定 Endpoint 的 link 進入 DL_Down 時要視同 hot reset (非 sticky 的暫存器回預設值)，這個 IP 沒有做到，是架構書列出的已知缺口 G-04。所以在這個 TB 裡 link 回來之後不需要重新列舉，舊設定直接沿用。
+- [Configuration Space](learning_guide.md#g-config-space) **不重置**：BME、[MPS](learning_guide.md#g-mps)、Bus / Device Number 都保留。PCIe 規定 [Endpoint](learning_guide.md#g-ep) 的 link 進入 DL_Down 時要視同 hot reset (非 sticky 的暫存器回預設值)，這個 IP 沒有做到，是架構書列出的已知缺口 [G-04](#g-doc-ids)。所以在這個 TB 裡 link 回來之後不需要重新[列舉](learning_guide.md#g-enumeration)，舊設定直接沿用。
 
 MWr 的 header 和 payload 是兩個獨立的 channel (`req_*`、`wd_*`)。Link 掉下時 FIFO 被清空，可能「header 收了、payload 還沒收完」。TL 用 `wr_bal` = 已接受的 MWr header 數 − 已接受的 `wd_last` 數 來記帳，這個值不因 link down 清除。Link 掉下那一刻 `wr_bal > 0` 表示有 payload 欠著，TL 就把接下來送來的這麼多筆 payload 收下丟掉 (`drop_pl`，`wd_ready=1`，link 還 down 也照收)。所以應用端只要把開了頭的 payload 送完，就不會卡住。
 
 **2. 為什麼「不卡住」是 bridge 的責任**
 
-AXI 規定每一筆交易都要結束：寫入一定有 B，讀取一定有 `arlen+1` 拍 R。對 SoC 來說，一個永遠不回來的 load 就是 CPU 卡死。TL 在 link down 時什麼都不回，所以 bridge 必須自己看 `link_up`，自己合成 response。三條規則：
-1. **不等 `req_ready`**：link down 或 BME=0 時 TL 的 `req_ready` 永遠是 0。`ob_arb` 在拉 `req_valid` 之前先看 `ok = link_up && bus_master_en`，不成立就直接讓這一項失敗 (寫入：把段從 W buffer 丟掉；讀取：`rs_reject`)。在 `A_HDR_W` / `A_HDR_R` 等握手的途中 `ok` 掉下，就把 `req_valid` 撤回。AXI 不允許 `VALID` 撤回，但 `req_*` 不是 AXI，TL 在握手之前什麼都不記，撤回是安全的。
+AXI 規定每一筆交易都要結束：寫入一定有 B，讀取一定有 `arlen+1` 拍 R。對 [SoC](#g-soc-noc) 來說，一個永遠不回來的 load 就是 CPU 卡死。TL 在 link down 時什麼都不回，所以 bridge 必須自己看 `link_up`，自己合成 response。三條規則：
+1. **不等 `req_ready`**：link down 或 BME=0 時 TL 的 `req_ready` 永遠是 0。`ob_arb` 在拉 `req_valid` 之前先看 `ok = link_up && bus_master_en`，不成立就直接讓這一項失敗 (寫入：把段從 W buffer 丟掉；讀取：`rs_reject`)。在 `A_HDR_W` / `A_HDR_R` 等[握手](#g-handshake)的途中 `ok` 掉下，就把 `req_valid` 撤回。AXI 不允許 `VALID` 撤回，但 `req_*` 不是 AXI，TL 在握手之前什麼都不記，撤回是安全的。
 2. **header 握手了就一定把 payload 送完**：`A_DATA_W` 不看 `link_up`，送滿 `req_len` 個 `wd`。TL 用 `wr_bal` 丟掉它。
-3. **不等 link down 之後的 Completion**：`link_up` 下降緣那一拍，所有還沒收完的讀取段都終止，tag map 全部清掉。
+3. **不等 link down 之後的 Completion**：`link_up` 下降緣那一拍，所有還沒收完的讀取段都終止，[tag map](#g-tag-map) 全部清掉。
 
 **3. 寫入路徑** (spec 5.5、9.2，附錄 C W-4、W-8)
 
@@ -2475,13 +2621,13 @@ AXI 規定每一筆交易都要結束：寫入一定有 B，讀取一定有 `arl
 
 | Link 掉下時，這個 burst 的狀態 | Bridge 的動作 | BRESP |
 |---|---|---|
-| W 還在收 | 照收 (AXI 不能中止 burst)。之後關閉的段全部 flush (`A_FLUSH_W`，一拍丟一個 DW) | `SLVERR` (例 1) |
+| W 還在收 | 照收 (AXI 不能中止 burst)。之後關閉的段全部 flush (`A_FLUSH_W`，一拍丟一個 [DW](learning_guide.md#g-dw)) | `SLVERR` (例 1) |
 | 段在 W buffer、header 還沒握手 | 該段與之後的段 flush | `SLVERR` |
 | Header 已握手、payload 送到一半 | **繼續送完**這一段的 `len` 個 DW (TL 丟掉)，之後的段 flush | `SLVERR` (例 2) |
 | 最後一段的 `wd_last` 已握手 (B 已產生) | 無法更正，MWr 可能被 TL 清掉 | 已經回了 `OKAY` (例 3) |
 | Link 還 down 時才收到 AW | 段一送到 `ob_arb` 就 flush | `SLVERR` (練習 4) |
 
-`OB_WR_NOT_READY` (bit 5) 和 `OB_ERR_*` (CODE 3) 在這個 burst **產生 B 的時候**設，一個 burst 只報一次，`OB_ERR_ADDR` = `AWADDR`。
+`OB_WR_NOT_READY` (bit 5) 和 [`OB_ERR_*`](#g-ob-err) (CODE 3) 在這個 burst **產生 B 的時候**設，一個 burst 只報一次，`OB_ERR_ADDR` = `AWADDR`。
 
 **4. 讀取路徑** (spec 9.2，附錄 C RD-6、RD-13)
 
@@ -2491,20 +2637,20 @@ Link 還 down 的時候才配置的段，由 `ob_arb` 在要發 MRd 時 `rs_reje
 
 **5. Bus Master Enable**
 
-Command register bit 2。PCIe 規定 BME=0 時，function 不可以發出 Memory / I/O 請求。BME 只管「DUT 當 requester」的方向：Host 對 BAR0 的存取 ([A4](#a4-inbound-host-存取-bar0---m_axi)) 和已經送出的 MRd 的 Completion 都不受影響。這個 TL 在 BME=0 時 `req_ready=0`，連 MWr 也送不進去 ([L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理))。
+Command register bit 2。PCIe 規定 BME=0 時，function 不可以發出 Memory / I/O 請求。BME 只管「DUT 當 requester」的方向：Host 對 [BAR0](learning_guide.md#g-bar) 的存取 ([A4](#a4-inbound-host-存取-bar0---m_axi)) 和已經送出的 MRd 的 Completion 都不受影響。這個 TL 在 BME=0 時 `req_ready=0`，連 MWr 也送不進去 ([L4](learning_guide.md#l4-requester-應用端發出-mwr--mrd-與-tag-管理))。
 
-Bridge 的處理和 link down 用同一個 `ok` 判斷：寫入的段被 flush，該 burst 回 `SLVERR`、`OB_WR_NOT_READY`；之後同一個 burst 的段也一律 flush (`hd_fail`，直到這個 burst 的 B 產生)。讀取的段 `rs_reject`，`SLVERR`、`OB_RD_NOT_READY`。WSTRB 全為 0 的寫入沒有任何段，不需要送 MWr，所以 BME=0 也回 `OKAY`。
+Bridge 的處理和 link down 用同一個 `ok` 判斷：寫入的段被 flush，該 burst 回 `SLVERR`、`OB_WR_NOT_READY`；之後同一個 burst 的段也一律 flush (`hd_fail`，直到這個 burst 的 B 產生)。讀取的段 `rs_reject`，`SLVERR`、`OB_RD_NOT_READY`。[WSTRB](#g-wstrb) 全為 0 的寫入沒有任何段，不需要送 MWr，所以 BME=0 也回 `OKAY`。
 
 **6. 恢復**
 
-Link 回來、或 BME 設回 1 之後，新的交易直接正常運作，bridge 不需要軟體做任何事 (TL 的設定也還在)。`INT_STATUS` 的 `LINK_DOWN` / `LINK_UP` 留著給軟體知道發生過 link down。依 spec 5.5，軟體看到 `LINK_DOWN` 應該假設最近已回 `OKAY` 的寫入可能沒有送達。
+Link 回來、或 BME 設回 1 之後，新的交易直接正常運作，bridge 不需要軟體做任何事 (TL 的設定也還在)。[`INT_STATUS`](#g-int-status-irq) 的 `LINK_DOWN` / `LINK_UP` 留著給軟體知道發生過 link down。依 spec 5.5，軟體看到 `LINK_DOWN` 應該假設最近已回 `OKAY` 的寫入可能沒有送達。
 
 **7. 已知限制：link 跳動之後才到的舊 Completion** (spec 6.6，附錄 C TB-18、C.9 的 RTL 發現 4)
 
 情境：bridge 送出 MRd (tag 0)，Host 還沒回，link 掉下又回來。TL 把 Tag 表清了，bridge 把這筆讀取以 `SLVERR` 結束。Link 回來之後：
 - TL 從最小的 FREE tag 開始配 (`pcie_tl_requester.sv:82-97`)，下一個 MRd 很可能又是 tag 0。
-- 如果舊的 Completion 在新的 MRd 之前到：TL 看到沒有 outstanding 的 tag 0，判成 Unexpected、丟掉 (`TL_UNEXP_CPL`)。沒有傷害 (例 5 就是這樣)。
-- 如果舊的 Completion 在新的 MRd 之後到，而且 Byte Count / Lower Address 剛好符合新請求的預期：TL 把它交給 bridge，bridge 的檢查也通過，於是把**舊的資料**以 `OKAY` 送給 master。
+- 如果舊的 Completion 在新的 MRd 之前到：TL 看到沒有 [outstanding](#g-outstanding) 的 tag 0，判成 [Unexpected](learning_guide.md#g-unexp-cpl)、丟掉 (`TL_UNEXP_CPL`)。沒有傷害 (例 5 就是這樣)。
+- 如果舊的 Completion 在新的 MRd 之後到，而且 [Byte Count](learning_guide.md#g-byte-count) / [Lower Address](learning_guide.md#g-lower-address) 剛好符合新請求的預期：TL 把它交給 bridge，bridge 的檢查也通過，於是把**舊的資料**以 `OKAY` 送給 [master](#g-s-axi-m-axi)。
 
 Bridge 只看得到 `cpl_tag`、Byte Count、Lower Address，分不出「這是 link 掉下之前那一個 tag 0 的回應」。要解決只能在 TL (例如 link down 之後不要立刻重用 tag) 或 Host 端 (link down 時丟掉排隊中的 TLP)，而 D-02 決定不修改 TL，所以列為已知限制。真實的 link 在 link down 時會把傳送中的 TLP 丟掉，所以這種情況主要出現在模擬模型裡；TB 的 Host 模型也因此在 link down 時「忘掉」所有還沒回的讀取，已排隊的 Completion 把 tag 的 bit 7:5 改成 `111`，讓 TL 一定判成 Unexpected (TB-18)。
 
@@ -2553,7 +2699,7 @@ Bridge 只看得到 `cpl_tag`、Byte Count、Lower Address，分不出「這是 
 - W 照收：`wready` 不看 `link_up`，link down 期間 (1730–1958 ns) 也有 W 握手，200 拍一直收到 3618 ns。
 - 第 1 段在 2046 ns 才關閉，這時 link 已經回來 (1958 ns)，但 `ws_fail=1` (`kill_cnt != 0`)，`ob_arb` 進 `A_FLUSH_W` (state 3)，一拍丟一個 DW，64 拍後 (2302 ns) `ws_done && ws_drop`。之後的 3 段也一樣。整個 burst 期間 `req_valid` 從來沒有拉起來，link 上沒有任何一個屬於它的 MWr。
 - 最後一段 (8 DW) flush 完的 3802 ns `b_push=1`、`ev_not_ready=1`，B 在 3810 ns 回 `SLVERR`。`INT_STATUS`：1734 ns `LINK_DOWN` (bit 0)、1962 ns `LINK_UP` (bit 1)、3806 ns `OB_WR_NOT_READY` (bit 5)，合起來 `000023`。
-- 恢復：下一筆寫入 (`awaddr=a0103000`，12 拍，`awid=5`，4158 ns) 回 `OKAY` (4350 ns)，MWr `0x2_0010_3000` Length 12 在 4422 ns 上 link，TB 讀回比對正確。
+- 恢復：下一筆寫入 (`awaddr=a0103000`，12 拍，`awid=5`，4158 ns) 回 `OKAY` (4350 ns)，MWr `0x2_0010_3000` [Length](learning_guide.md#g-length) 12 在 4422 ns 上 link，TB 讀回比對正確。
 
 這個 test 從頭到尾沒有解鎖 `OB_ERR_*`，所以 `OB_ERR_ADDR` 一直停在第一個錯誤 `a0100000`。之後 25 個 `SLVERR` 的 burst 都只設 `INT_STATUS`。
 
@@ -2588,7 +2734,7 @@ TB 先讓 link 端不收 TLP (`hold_tx`，`tx_ready` 保持 0)，再送 256 拍�
      10974ns bid=0002 bresp=2
 ```
 
-- 9926 ns 第 1 段的 header 握手，`wr_bal` 變 1 (header 收了、`wd_last` 還沒收)。MWr 還沒有完整的 payload，TL 不會開始送 (store-and-forward，[A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b))，所以 `tx_valid` 一直是 0。
+- 9926 ns 第 1 段的 header 握手，`wr_bal` 變 1 (header 收了、`wd_last` 還沒收)。MWr 還沒有完整的 payload，TL 不會開始送 ([store-and-forward](#g-store-forward)，[A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b))，所以 `tx_valid` 一直是 0。
 - 9994 ns `link_up=0`：TL 的 FIFO 被清空 (`p_pending` 1 → 0)；`wd_ready` 掉一拍 (`drop_pl` 還沒載入)。下一拍 `drop_pl = wr_bal = 1`，`wd_ready=1`，TL 開始把剩下的 payload 收下丟掉。
 - `ob_arb` 留在 `A_DATA_W`，不管 link，把 64 個 DW 送完 (10186 ns `wd_last`)。`drop_pl` 和 `wr_bal` 同時回到 0，TL 的記帳對齊了。如果 bridge 在這裡停下來不送，`drop_pl` 會一直是 1，link 回來之後下一個 MWr 的 payload 會被 TL 當成這一筆欠的 payload 丟掉，header 和 payload 從此錯開。
 - 第 1 段的 `ws_done` 沒有 `ws_drop`，但這個 burst 的 `kill_cnt` 已經是 1，後面 3 段都 flush，B 回 `SLVERR`。link 上沒有出現 `0x2_0010_8000` 的 MWr。
@@ -2620,12 +2766,12 @@ TB 先讓 link 端不收 TLP (`hold_tx`，`tx_ready` 保持 0)，再送 256 拍�
 ```
 
 - B 在 13774 ns 回 `OKAY`：4 段都已經交給 TL ([A2](#a2-outbound-寫入-aww---mwr-wstrb-切段-mps-early-b) 的 early B)。
-- 這時 link 上只送完了前 2 個 MWr (eop 13378、13722 ns)。第 3 個在 14038 ns 送完，下一拍 link 就掉了。第 4 個 MWr (`0x2_0010_c300`，48 DW) 還在 TL 的 P 佇列裡 (`p_pending=1`)，14046 ns 被清掉，從來沒有上 link。
-- Bridge 這時已經沒有任何辦法更正 `BRESP`。軟體唯一的線索是 `INT_STATUS.LINK_DOWN`。這就是 spec 5.5 / 9.2 寫的「唯一偵測不到的窗口」，也是 early B 的代價。TB 的 outbound scoreboard 把這種 DW 記成「EITHER」(可能寫到、也可能沒寫到)。
+- 這時 link 上只送完了前 2 個 MWr ([eop](learning_guide.md#g-sop-eop) 13378、13722 ns)。第 3 個在 14038 ns 送完，下一拍 link 就掉了。第 4 個 MWr (`0x2_0010_c300`，48 DW) 還在 TL 的 P 佇列裡 (`p_pending=1`)，14046 ns 被清掉，從來沒有上 link。
+- Bridge 這時已經沒有任何辦法更正 `BRESP`。軟體唯一的線索是 `INT_STATUS.LINK_DOWN`。這就是 spec 5.5 / 9.2 寫的「唯一偵測不到的窗口」，也是 early B 的代價。TB 的 [outbound](#g-outbound-inbound) scoreboard 把這種 DW 記成「EITHER」(可能寫到、也可能沒寫到)。
 
 #### 例 4：Link 掉下時 4 個讀取在進行中 (`pcie_axi_link_down_rd_test` 第 0 輪)
 
-`CTRL.MRRS` 設成 128B (32 DW)，Host 回 Completion 的延遲是 20–200 cycle。4 個 AR 被切成 8 個 MRd：
+[`CTRL.MRRS`](#g-ctrl-mrrs) 設成 128B (32 DW)，Host 回 Completion 的延遲是 20–200 cycle。4 個 AR 被切成 8 個 MRd：
 
 | AR | `araddr` / 拍數 | MRd (tag：Length) | link 掉下前收到的 CplD |
 |---|---|---|---|
@@ -2730,7 +2876,7 @@ Test 讓 Host 改成手動模式，收下 MRd 但先不回；接著讓 link 掉�
 - 寫入：第 1 段 flush 完 (1978 ns) 設 `hd_fail`，第 2 段也直接 flush；B 回 `SLVERR`，`OB_WR_NOT_READY` (bit 5)。
 - 讀取：段一交給 `ob_arb` 就 `rs_reject`，100 拍全部 `SLVERR`，`OB_RD_NOT_READY` (bit 6)。
 - WSTRB 全 0 的 4 拍寫入沒有任何段 (ZERO 拍不寫，A2)，只有一個無資料的 eob 項目，不需要送 MWr，所以回 `OKAY`。
-- BME 打開之後 bridge 發出的第一個請求是 2898 ns 的 MRd：BME 關閉期間 link 上沒有任何 bridge 發出的請求。DUT 在 1378 ns 仍然送出了回應 CfgWr0 的 Cpl，因為 BME 只管請求，不管 Completion。之後 TB 在流量進行中把 BME 關、開三次，每一個 burst 都正常結束 (`OKAY` 或 `SLVERR`)，最後的寫入 / 讀取回 `OKAY`。
+- BME 打開之後 bridge 發出的第一個請求是 2898 ns 的 MRd：BME 關閉期間 link 上沒有任何 bridge 發出的請求。DUT 在 1378 ns 仍然送出了回應 [CfgWr0](learning_guide.md#g-cfg) 的 Cpl，因為 BME 只管請求，不管 Completion。之後 TB 在流量進行中把 BME 關、開三次，每一個 burst 都正常結束 (`OKAY` 或 `SLVERR`)，最後的寫入 / 讀取回 `OKAY`。
 
 ### 在波形上觀察
 
@@ -2770,7 +2916,7 @@ Test 讓 Host 改成手動模式，收下 MRd 但先不回；接著讓 link 掉�
 Verilator：`bid=3` 13774 ns `OKAY`。4 個 MWr 中 3 個上了 link (eop 13378、13722、14038 ns)，第 4 個 (`0x2_0010_c300`，48 DW) 在 TL 的 P 佇列裡，14042 ns link 掉下，14046 ns `p_pending` 變 0，被清掉了。`BRESP` 已經是 `OKAY` 無法更正，軟體只能從 `INT_STATUS.LINK_DOWN` 推斷「最近的寫入可能沒送達」，需要時用讀取確認 ([A5](#a5-ordering-與-flush-read))。VCS 上的時間點不同：sequence 在 B 之後等 0–6 拍的隨機時間，`link_bounce` 再等目前這個 TLP 送完 (在 TLP 邊界才讓 link 掉下)，所以丟掉的 MWr 數可能是 0 到 burst 的最後幾個，要在你的波形上重新數。
 </details>
 
-**練習 3**：在 `pcie_axi_link_down_rd_test` 找第 1 次 link down (第 0 輪的 4 個讀取)。只用 "3 Link TX (DUT -> RC)" 的 MRd、"4 Link RX (RC -> DUT)" / "5 cpl / cto (TL requester -> bridge)" 的 CplD，以及 `link_up` 下降緣的時間，預測每一個 `rid` 的 `RRESP` 序列 (幾拍 OKAY、幾拍 SLVERR，依序)，再到 "6 S_AXI read: AR / R" 驗證。哪一段最容易預測錯？
+**練習 3**：在 `pcie_axi_link_down_rd_test` 找第 1 次 link down (第 0 輪的 4 個讀取)。只用 "3 Link TX (DUT -> RC)" 的 MRd、"4 Link RX (RC -> DUT)" / "5 cpl / cto (TL requester -> bridge)" 的 CplD，以及 `link_up` 下降緣的時間，預測每一個 [`rid`](#g-axi-id) 的 `RRESP` 序列 (幾拍 OKAY、幾拍 SLVERR，依序)，再到 "6 S_AXI read: AR / R" 驗證。哪一段最容易預測錯？
 <details><summary>答案</summary>
 
 方法：MRRS 128B，每個 AR 依 32 DW 切段；每一段要看 link 掉下之前 bridge 收到幾個 DW (看 `cpl_valid && cpl_tag` 的拍數，只算 `link_up=1` 的拍)：收滿的段全 `OKAY`，一個都沒收到的段全 `SLVERR`，收到一部分的段前面 `OKAY`、後面 `SLVERR`。
