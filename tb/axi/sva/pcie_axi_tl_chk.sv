@@ -82,13 +82,23 @@ module pcie_axi_tl_chk (
 
   // D-01: CTRL.MRRS must not exceed the Host's Device Control MRRS.
   // The negative test AX-47 sets mrrs_expect (hierarchical write from the TB
-  // top): the failures are then counted in n_mrrs_viol and not reported.
-  a_mrd_len_mrrs: assert property (@(posedge clk) disable iff (!rst_n)
+  // top): the assertion is then disabled and the violations are counted in
+  // n_mrrs_viol by the always block below instead. Counting inside the
+  // assertion's action block is not enough: VCS prints its own failure report
+  // ("Offending ...") for every failing attempt, even when the action block
+  // prints nothing, and the regress flow treats that as an SVA failure.
+  a_mrd_len_mrrs: assert property (@(posedge clk) disable iff (!rst_n || mrrs_expect)
       (req_valid && !req_wr) |-> ((req_len != 11'd0) && ({1'b0, req_len} <= enc_dw(mrrs))))
-    else begin
+    else begin pcie_axi_sva_pkg::n_fail++; $error("[SVA] MRd req_len %0d exceeds the Device Control MRRS (%0d DW)", req_len, enc_dw(mrrs)); end
+
+  // same condition and the same sampled values as a_mrd_len_mrrs
+  always @(posedge clk) begin : cnt_mrrs_viol
+    logic [10:0] s_len;
+    s_len = $sampled(req_len);
+    if (rst_n && mrrs_expect && $sampled(req_valid) && !$sampled(req_wr) &&
+        !((s_len != 11'd0) && ({1'b0, s_len} <= enc_dw($sampled(mrrs)))))
       n_mrrs_viol++;
-      if (!mrrs_expect) begin pcie_axi_sva_pkg::n_fail++; $error("[SVA] MRd req_len %0d exceeds the Device Control MRRS (%0d DW)", req_len, enc_dw(mrrs)); end
-    end
+  end
 
   a_no_4k_cross: assert property (@(posedge clk) disable iff (!rst_n)
       req_valid |-> (({2'b00, req_addr[11:2]} + {1'b0, req_len}) <= 12'd1024))
