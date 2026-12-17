@@ -65,7 +65,7 @@ Completion 的 Status (`DW1[15:13]`)：`000` SC (成功)、`001` UR (Unsupported
 ## 學習路線
 
 - **Stage 1 (這份指南)**：從波形學 TL protocol。
-- **Stage 2：AXI bridge**：在 `pcie_tl_top` 外面包一層 AXI ↔ TLP bridge，練習 SoC 整合時會遇到的問題：位址轉換、AXI ID 與 PCIe tag 的對應、burst 的拆分與 completion 的重組、ordering、錯誤對應。程式放在新的 `rtl/axi/`、`tb/axi/`，不修改現有的 TL 檔案。
+- **Stage 2：AXI bridge**：在 `pcie_tl_top` 外面包一層 AXI ↔ TLP bridge，練習 SoC 整合時會遇到的問題：位址轉換、AXI ID 與 PCIe tag 的對應、burst 的拆分與 completion 的重組、ordering、錯誤對應。程式放在新的 `rtl/axi/`、`tb/axi/`，不修改現有的 TL 檔案。波形教程見 [learning_guide_stage2.md](learning_guide_stage2.md)。
 - **Stage 3：簡化版 Data Link Layer**：Sequence Number、LCRC、ACK/NAK、replay buffer、DLLP 的 credit 更新。
 - **Stage 4：寬 datapath**：一拍多個 DW、一拍內有多個 TLP 的起訖，這是 Gen4 以上高頻寬設計的基本功。
 

@@ -36,7 +36,7 @@ tb/tb_top.sv         UVM testbench top
 rtl/axi/             Stage 2 AXI4 / APB bridge（pcie_tl_axi_top 為頂層，內含未修改的 pcie_tl_top）
 tb/axi/              Stage 2 bridge 的 UVM 環境、directed smoke、bind SVA
 sim/                 Makefile（VCS）、Makefile.verilator、filelists；Stage 2 為 Makefile.axi*、rtl_axi.f、tb_axi.f、pcie_axi.rc
-docs/                架構設計書 (architecture.md)、Testplan、Code review (review.md)、學習指南 (learning_guide.md)、Stage 2 AXI bridge 設計 (stage2_axi_bridge.md)
+docs/                架構設計書 (architecture.md)、Testplan、Code review (review.md)、學習指南 (learning_guide.md、learning_guide_stage2.md)、Stage 2 AXI bridge 設計 (stage2_axi_bridge.md)
 ```
 
 ## 在 VCS 上執行
@@ -110,6 +110,7 @@ make -f Makefile.verilator uvm_run TEST=pcie_tl_mixed_test
 
 `pcie_tl_axi_top` 在 TL 外面包一層 AXI4 slave（outbound MWr / MRd）、AXI4 master（inbound BAR0）、APB 暫存器與 ATU。
 規格、testplan 與實作差異見 [`docs/stage2_axi_bridge.md`](docs/stage2_axi_bridge.md)（附錄 C）。Stage 1 的檔案完全沒有改，上面的 TL tests 不受影響。
+想從波形學 bridge 的行為：見 [`docs/learning_guide_stage2.md`](docs/learning_guide_stage2.md)，7 課 (A1–A7) 從暫存器初始化到 link down，建議先讀完 Stage 1 指南的 L1–L5。
 
 ```bash
 cd sim
