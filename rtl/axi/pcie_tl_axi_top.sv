@@ -9,12 +9,31 @@
 //   Link side (tx_*, rx_*, fc_*, link_up) and cfg_* / err_* are passed through
 //   to / from u_tl unchanged.
 //
-//         S_AXI AW/W/B --> ob_wr --+                     +------------------+
-//                    atu_wr -^     +--> ob_arb -- req_* ->|                  |-- tx_*
-//         S_AXI AR/R  <-> ob_rd --+         \-- wd_*  ->|  u_tl            |<- rx_*
-//                    atu_rd -^  ^------------- cpl_* ---|  (pcie_tl_top)   |-- fc_*
-//         M_AXI       <-> ib    <------------- tgt_* -->|                  |
-//         APB / irq   <-> regs  <------------- cfg_*, err_* ---------------+
+//    SoC side                     bridge (rtl/axi)                          PCIe side
+//
+//                  +-------+
+//  S_AXI AW/W  --->| ob_wr |--- ws_* ---+
+//  S_AXI B     <---|       |            |
+//                  +-------+            v
+//                   u_atu_wr        +--------+  req_*, wd_*   +--------------+
+//                                   | ob_arb |--------------->|              |---> tx_*
+//                  +-------+        +--------+                |              |<--- rx_*
+//  S_AXI AR    --->| ob_rd |--- rs_* ---^                     |     u_tl     |<--> fc_*
+//  S_AXI R     <---|       |                                  | (pcie_tl_top |
+//                  |       |<----------- cpl_*, cto_* --------|  unchanged)  |
+//                  +-------+                                  |              |
+//                   u_atu_rd                                  |              |
+//                  +-------+                                  |              |
+//  M_AXI       <-->|  ib   |<----------- tgt_* -------------->|              |
+//                  +-------+                                  |              |
+//                  +-------+                                  |              |
+//  APB         <-->| regs  |<----------- cfg_*, err_* --------|              |
+//  irq         <---|       |                                  +--------------+
+//                  +-------+
+//
+// Not drawn: regs drives the ATU windows (u_atu_wr, u_atu_rd), CTRL.OB_EN
+// (ob_wr, ob_rd), CTRL.MRRS (ob_rd) and CTRL.IB_EN (ib); ob_wr, ob_rd and ib
+// report their error events (ev_*) to regs.
 // =============================================================================
 module pcie_tl_axi_top
   import pcie_axi_pkg::*;
