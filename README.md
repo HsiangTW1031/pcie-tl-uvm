@@ -3,7 +3,18 @@
 PCIe **Transaction Layer** IP（Endpoint、單一 Function、VC0、32-bit datapath）以及完整的 **UVM 驗證環境**。
 目標模擬器為 Synopsys VCS（UVM 1.2），同時也能在開源 Verilator 5.0xx 上編譯、執行。
 
-> 本專案是學習／研究用途的 IP，不是經過認證的 PCIe 控制器。規格範圍與已知差異請見 `docs/architecture.md`。
+> 本專案是學習／研究用途的 IP，不是量產用的 PCIe 控制器：沒有做過 PCI-SIG compliance 測試，也沒有經過矽驗證。規格範圍與已知差異請見 `docs/architecture.md`。
+
+## 從這裡開始讀
+
+這個 repo 除了 RTL 和 UVM 環境，也是一套用波形學 PCIe 的教材，文件以繁體中文撰寫。
+
+1. **Stage 1：PCIe Transaction Layer**：[`docs/learning_guide.md`](docs/learning_guide.md)。L1–L7 從 Configuration / Enumeration、Memory 讀寫、Completion 拆分、Tag、Flow Control 到錯誤處理與 Completion Timeout，每課都有真實 TLP 的逐 bit 解碼、對應的 RTL 行號和附答案的練習。建議先讀 L1–L5。
+2. **Stage 2：AXI4 / APB bridge**：[`docs/learning_guide_stage2.md`](docs/learning_guide_stage2.md)。A1–A7 看 SoC 這一側怎麼透過 AXI 發出 MWr / MRd、Host 怎麼存取 BAR0，以及 ordering、錯誤回報和 link down。
+3. 兩份指南都有「名詞速查」，課文裡的專有名詞 (RC、EP、TLP、P / NP / Cpl、MPS、BAR、WSTRB、ATU …) 點一下就能查。
+4. 想看設計細節：[`docs/architecture.md`](docs/architecture.md) (Stage 1 架構)、[`docs/stage2_axi_bridge.md`](docs/stage2_axi_bridge.md) (Stage 2 規格)。
+
+指南裡的波形數值是用 Verilator 擷取的，VCS / Verdi 上的時間點會不同，但 TLP 內容相同。沒有商用工具也可以只看課文裡的列表，或用 Verilator 加 `--trace +define+DUMP_VCD` 自行產生 VCD，再用 GTKWave 等工具觀察。
 
 ## 功能
 
@@ -36,6 +47,7 @@ tb/tb_top.sv         UVM testbench top
 rtl/axi/             Stage 2 AXI4 / APB bridge（pcie_tl_axi_top 為頂層，內含未修改的 pcie_tl_top）
 tb/axi/              Stage 2 bridge 的 UVM 環境、directed smoke、bind SVA
 sim/                 Makefile（VCS）、Makefile.verilator、filelists；Stage 2 為 Makefile.axi*、rtl_axi.f、tb_axi.f、pcie_axi.rc
+LICENSE              MIT 授權條款
 docs/                架構設計書 (architecture.md)、Testplan、Code review (review.md)、學習指南 (learning_guide.md、learning_guide_stage2.md)、Stage 2 AXI bridge 設計 (stage2_axi_bridge.md)
 ```
 
@@ -137,3 +149,7 @@ Verilator：`make -f Makefile.axi.verilator smoke`、`make -f Makefile.axi.veril
                 |        +------> coverage                              |
                 +-------------------------------------------------------+
 ```
+
+## 授權
+
+本專案 (RTL、testbench 與文件) 以 [MIT License](LICENSE) 釋出：可自由使用、修改、散布，包括商業用途，只需保留版權與授權聲明。本專案不提供任何保證。
