@@ -188,7 +188,7 @@ module tb_axi_top #(
   // DUT (TL parameters must match pcie_tl_env_cfg defaults)
   // ---------------------------------------------------------------------------
   pcie_tl_axi_top #(
-    .VENDOR_ID      (16'h1D0F),
+    .VENDOR_ID      (16'hFEED),
     .DEVICE_ID      (16'hC0DE),
     .REVISION_ID    (8'h01),
     .CLASS_CODE     (24'h058000),

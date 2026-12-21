@@ -39,7 +39,7 @@ module pcie_tl_axi_top
   import pcie_axi_pkg::*;
 #(
   // ---- pcie_tl_top parameters (passed to u_tl unchanged) ----
-  parameter logic [15:0] VENDOR_ID       = 16'h1D0F,
+  parameter logic [15:0] VENDOR_ID       = 16'hFEED,     // example value, not assigned by PCI-SIG
   parameter logic [15:0] DEVICE_ID       = 16'hC0DE,
   parameter logic [7:0]  REVISION_ID     = 8'h01,
   parameter logic [23:0] CLASS_CODE      = 24'h058000,

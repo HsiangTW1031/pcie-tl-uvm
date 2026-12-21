@@ -927,7 +927,7 @@ module tb_axi_smoke
     link_up = 1'b1;
     repeat (5) @(posedge clk);
     cfg_rd(10'd0, rd);
-    check(rd == 32'hC0DE_1D0F, $sformatf("Vendor/Device ID %h", rd));
+    check(rd == 32'hC0DE_FEED, $sformatf("Vendor/Device ID %h", rd));
     cfg_wr(10'd4, 32'hF000_0000);
     cfg_wr(10'd1, 32'h0000_0006);   // MSE | BME
     set_mps(3'd0);

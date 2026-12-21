@@ -81,7 +81,7 @@ class pcie_cfg_model extends uvm_object;
       10'd1:  begin val = {16'h0010, cmd}; mask = 32'h0010_FFFF; end   // status error bits ignored
       10'd2:  val = {cfg.class_code, cfg.revision_id};
       10'd4:  val = bar0 & bar_wmask();
-      10'd11: val = {16'h0001, 16'h1D0F};
+      10'd11: val = {16'h0001, 16'hFEED};
       10'd13: val = 32'h0000_0040;
       10'd15: val = {24'h0, int_line};
       10'd16: val = 32'h0002_0010;

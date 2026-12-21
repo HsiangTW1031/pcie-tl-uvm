@@ -211,7 +211,7 @@ flowchart LR
 
 | 名稱 | 型別 | 預設值 | 說明 |
 |---|---|---|---|
-| `VENDOR_ID` | `logic [15:0]` | `16'h1D0F` | Vendor ID |
+| `VENDOR_ID` | `logic [15:0]` | `16'hFEED` | Vendor ID (範例值，不是 PCI-SIG 分配的 ID；實際產品要換成自己公司的 Vendor ID) |
 | `DEVICE_ID` | `logic [15:0]` | `16'hC0DE` | Device ID |
 | `REVISION_ID` | `logic [7:0]` | `8'h01` | Revision ID |
 | `CLASS_CODE` | `logic [23:0]` | `24'h058000` | Class Code (Memory controller, other) |
@@ -228,7 +228,7 @@ flowchart LR
 - `CPL_BUF_DEPTH = 32 << MPS_SUPPORTED`，預設 64 DW。
 - `CPL_BUDGET = RX_FIFO_DEPTH - 4*(RX_PH_CREDITS + RX_NPH_CREDITS) - 4*(RX_PD_CREDITS + RX_NPD_CREDITS)`，預設 1696 DW；小於 1284 DW (= 1024 DW 讀取的最壞預留量) 時 `$fatal` (R-03 修正後)。
 
-子模組內有未在頂層開放的參數：`pcie_tl_rx.RX_MAX_PKTS = 256`、`pcie_tl_requester.P_HDR_DEPTH = 4`、`NP_DEPTH = 4`、`pcie_tl_cfg_space.SUBSYS_VEN_ID = 16'h1D0F`、`SUBSYS_ID = 16'h0001`、`FUNC_NUM = 3'd0`。
+子模組內有未在頂層開放的參數：`pcie_tl_rx.RX_MAX_PKTS = 256`、`pcie_tl_requester.P_HDR_DEPTH = 4`、`NP_DEPTH = 4`、`pcie_tl_cfg_space.SUBSYS_VEN_ID = 16'hFEED`、`SUBSYS_ID = 16'h0001`、`FUNC_NUM = 3'd0`。
 
 ### 4.2 Port
 
@@ -479,7 +479,7 @@ Endpoint 必須宣告無限 Completion credit，所以只有在 RX 緩衝確定�
 | 0x0C | 3 | BIST / Header Type / Latency Timer / Cache Line Size | 31:0 | | RO | 0 | Header Type 0、單一 Function |
 | 0x10 | 4 | BAR0 | 31:N | Base Address | RW | 0 | N = `BAR0_SIZE_LOG2` |
 | | | | N-1:0 | | RO | 0 | 32-bit、non-prefetchable、memory |
-| 0x2C | 11 | Subsystem ID / Subsystem Vendor ID | 31:16 / 15:0 | | RO | `16'h0001` / `16'h1D0F` | |
+| 0x2C | 11 | Subsystem ID / Subsystem Vendor ID | 31:16 / 15:0 | | RO | `16'h0001` / `16'hFEED` | |
 | 0x34 | 13 | Capabilities Pointer | 7:0 | | RO | `8'h40` | |
 | 0x3C | 15 | Interrupt Line | 7:0 | | RW | 0 | |
 | | | Interrupt Pin | 15:8 | | RO | 0 | 不使用 INTx |

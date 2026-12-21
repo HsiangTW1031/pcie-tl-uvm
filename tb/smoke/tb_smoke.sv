@@ -375,7 +375,7 @@ module tb_smoke;
     // ---------------- 1. Enumeration ----------------
     $display("[%0t] --- Test 1: configuration / enumeration", $time);
     cfg_rd(10'd0, rd);
-    check(rd == 32'hC0DE_1D0F, $sformatf("Vendor/Device ID %h", rd));
+    check(rd == 32'hC0DE_FEED, $sformatf("Vendor/Device ID %h", rd));
     check(cfg_completer_id == 16'h0000, $sformatf("completer id must only be captured by CfgWr (%h)", cfg_completer_id));
     cfg_wr(10'd4, 32'hFFFF_FFFF);
     check(cfg_completer_id == 16'h0100, "completer id captured from CfgWr");

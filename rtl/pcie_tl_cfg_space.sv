@@ -20,11 +20,11 @@
 //   0x68    Device Status 2 / Device Control 2          Ctl[4:0] RW (Cpl Timeout value / disable)
 // =============================================================================
 module pcie_tl_cfg_space #(
-  parameter logic [15:0] VENDOR_ID      = 16'h1D0F,
+  parameter logic [15:0] VENDOR_ID      = 16'hFEED,      // example value, not assigned by PCI-SIG
   parameter logic [15:0] DEVICE_ID      = 16'hC0DE,
   parameter logic [7:0]  REVISION_ID    = 8'h01,
   parameter logic [23:0] CLASS_CODE     = 24'h058000, // Memory controller, other
-  parameter logic [15:0] SUBSYS_VEN_ID  = 16'h1D0F,
+  parameter logic [15:0] SUBSYS_VEN_ID  = 16'hFEED,
   parameter logic [15:0] SUBSYS_ID      = 16'h0001,
   parameter int          BAR0_SIZE_LOG2 = 12,         // 4 KB
   parameter logic [2:0]  MPS_SUPPORTED  = 3'd1,       // 256 B

@@ -122,7 +122,7 @@ class pcie_tl_env_cfg extends uvm_object;
   pcie_tgt_agent_cfg  tgt_cfg;
 
   // DUT parameters
-  bit [15:0] vendor_id      = 16'h1D0F;
+  bit [15:0] vendor_id      = 16'hFEED;
   bit [15:0] device_id      = 16'hC0DE;
   bit [7:0]  revision_id    = 8'h01;
   bit [23:0] class_code     = 24'h058000;
