@@ -261,13 +261,13 @@ flowchart LR
 | ID | 情境 | 規格預期 | RTL 判定 | 現有測試 |
 |---|---|---|---|---|
 | CC-01 | RC 發出 Length 欄位 = 0 的 MRd (1024 DW)，起點在 BAR offset 0 | 回傳共 4096 byte，第一個 CplD 的 Byte Count 欄位為 0 | 正確。`field_to_len` 把 0 轉成 1024，`bc_rem[11:0]` 自然得到 0 (`pcie_tl_completer.sv:213`) | 未覆蓋 |
-| CC-02 | 應用端讀取的 Completion 帶 Byte Count 欄位 0 | 解讀為 4096 | 正確 (`pcie_tl_rx.sv:211`)。但能產生這種 Completion 的請求會遇到 CC-21 | 未覆蓋 |
+| CC-02 | 應用端讀取的 Completion 帶 Byte Count 欄位 0 | 解讀為 4096 | 正確 (`pcie_tl_rx.sv:213`)。但能產生這種 Completion 的請求會遇到 CC-21 | 未覆蓋 |
 | CC-03 | Zero-length read：Length 1、First BE 0000 | 回 1 DW 的 CplD，Byte Count 1，Lower Address[1:0] 0，資料內容不拘 | 有差異 (G-19)：欄位正確，但仍對 target 發出一次讀取 | 部分 (隨機) |
 | CC-04 | Zero-length write：MWr Length 1、First BE 0000 | 不改變任何資料 | 正確：送出 `tgt_wr_be = 0` 的寫入，由 target 自行忽略 | 部分 (隨機) |
 | CC-05 | 1-DW 請求的不連續 First BE (0101、1001、1010、1011、1101) | 合法。Byte Count 為最低到最高有效 byte 的跨度 | 正確 (`pcie_tl_pkg.sv:130-138` 的 `casez`) | 部分 (隨機) |
 | CC-06 | Length ≥ 3 的請求帶不連續 BE，或 Length > 1 而 First BE = 0 | 不合法，接收端可選擇報 Malformed | 有差異 (G-17)：不檢查，照樣執行。MRd 的 Byte Count 只看前導與尾端的 0 | 現有隨機 sequence 會產生這類激勵並視為合法 (E-5) |
 | CC-07 | Length 1 而 Last BE ≠ 0 | 不合法 | 有差異 (G-17)：Last BE 被忽略 | 未覆蓋 |
-| CC-08 | MWr Length 剛好等於 MPS，以及 MPS + 1 | 前者正常，後者 Malformed 且不得寫入任何資料 | 正確 (`pcie_tl_rx.sv:427`) | 部分：測了 MPS + 4，等於 MPS 靠隨機 |
+| CC-08 | MWr Length 剛好等於 MPS，以及 MPS + 1 | 前者正常，後者 Malformed 且不得寫入任何資料 | 正確 (`pcie_tl_rx.sv:429`) | 部分：測了 MPS + 4，等於 MPS 靠隨機 |
 | CC-09 | 流量進行中改寫 Device Control 的 MPS | 新值對之後的 TLP 生效 | 正確，`mps` 為組合輸出。進行中的 MRd 分割會在下一個 chunk 改用新值 | 未覆蓋 |
 | CC-10 | MPS 寫入超過 `MPS_SUPPORTED` 的值 | 規格未定義 | 以 `MPS_SUPPORTED` 生效，但讀回的是寫入值 (`pcie_tl_cfg_space.sv:158`) | 未覆蓋 |
 
@@ -279,7 +279,7 @@ flowchart LR
 | CC-12 | 請求跨越 4KB 邊界 | 不合法，接收端可選擇報 Malformed | 有差異 (G-17、G-18)：不檢查。BAR 為 4KB 時位址繞回 BAR 開頭 | 未覆蓋 (item 的 constraint 禁止) |
 | CC-13 | BAR0 的第一個 DW 與最後一個 DW | 正常存取 | 正確 | 部分 (隨機) |
 | CC-14 | 位址為 BAR base − 4 與 BAR base + size | UR | 正確 | 部分：`pcie_tl_ur_test` 用的是較遠的位址 |
-| CC-15 | 64-bit 位址，低 32 bit 落在 BAR0 範圍 | UR (32-bit BAR 不解碼高位) | 正確 (`pcie_tl_rx.sv:246`) | 已由 `pcie_tl_ur_test` 覆蓋 |
+| CC-15 | 64-bit 位址，低 32 bit 落在 BAR0 範圍 | UR (32-bit BAR 不解碼高位) | 正確 (`pcie_tl_rx.sv:248`) | 已由 `pcie_tl_ur_test` 覆蓋 |
 | CC-16 | 位址低於 4GB 卻使用 4DW header | 發送端違規，接收端可選擇報 Malformed | 有差異 (G-17)：當成正常請求處理 | 未覆蓋 (`force_4dw` 未使用) |
 | CC-17 | BAR0 尚未設定 (base = 0) 而 MSE = 1 | 位址 0 起的請求會命中 | 正確，符合規格但值得確認 | 未覆蓋 |
 | CC-18 | MRd 從非 MPS 對齊的位址開始，長度跨過多個 MPS 邊界 | 第一包到下一個邊界為止，之後每包 ≤ MPS，所有中間包結束在 RCB 邊界 | 正確 (`pcie_tl_completer.sv:90-92`, `:197`) | 已由 `pcie_tl_rc_mem_test` 覆蓋 |
@@ -291,7 +291,7 @@ flowchart LR
 |---|---|---|---|---|
 | CC-20 | Header credit 計數器 (8-bit) 與 data credit 計數器 (12-bit) 回繞 | Modulo 運算下 gating 仍正確 | 正確 (`pcie_tl_pkg.sv:146-158`) | 未覆蓋：需要超過 256 個同類 TLP 或 4096 個 data credit |
 | CC-21 | 應用端在沒有其他 outstanding 讀取時發出很大的 MRd | Endpoint 必須能收下所有 Completion | 有差異 (G-09)：不受預留限制，應用端收得慢時 `rx_ready` 會掉下 | 未覆蓋 (`max_rd_len` = 128) |
-| CC-22 | 同一拍 Malformed NP 丟棄完成與 completer 取走另一個 NP | 兩者的 credit 都要歸還 | 正確 (`pcie_tl_rx.sv:599-606`) | 未覆蓋 |
+| CC-22 | 同一拍 Malformed NP 丟棄完成與 completer 取走另一個 NP | 兩者的 credit 都要歸還 | 正確 (`pcie_tl_rx.sv:601-608`) | 未覆蓋 |
 | CC-23 | 對方的 PD credit 剛好等於一個 MPS 的 payload，以及少 1 | 前者可送，後者必須等 | 正確 | 已由 `pcie_tl_fc_stress_test` 覆蓋 (`init_pd` = 16) |
 | CC-24 | 32 個 Tag 全部 outstanding | 不得再發出 MRd，MWr 不受影響；Tag 釋放後可立即重用 | 正確 (`pcie_tl_requester.sv:69-78`, `:112`) | 未覆蓋 |
 | CC-25 | Tag 釋放與新 MRd 被接受發生在同一拍 | Tag 表正確更新，預留量加減同時生效 | 正確 (`pcie_tl_requester.sv:165-172`)。兩者不可能是同一個 Tag，因為釋放中的 Tag 當拍仍為 outstanding | 未覆蓋 |
@@ -326,9 +326,9 @@ flowchart LR
 
 | ID | 情境 | 規格預期 | RTL 判定 | 現有測試 |
 |---|---|---|---|---|
-| CC-42 | Completion 的 Requester ID 不符，或 Tag[7:5] ≠ 0 | Unexpected Completion，丟棄 | 正確 (`pcie_tl_rx.sv:257-259`) | 未覆蓋 |
+| CC-42 | Completion 的 Requester ID 不符，或 Tag[7:5] ≠ 0 | Unexpected Completion，丟棄 | 正確 (`pcie_tl_rx.sv:259-261`) | 未覆蓋 |
 | CC-43 | 讀取完成後又收到同一個 Tag 的 Completion | Unexpected Completion | 正確：Tag 已釋放 | 未覆蓋 |
-| CC-44 | 多包 Completion 的中間包回 UR 或 CA | 該請求立即結束 | 正確：`cq_last` 在 Status ≠ SC 時成立 (`pcie_tl_rx.sv:254`) | 部分：UR 只出現在第一包 |
+| CC-44 | 多包 Completion 的中間包回 UR 或 CA | 該請求立即結束 | 正確：`cq_last` 在 Status ≠ SC 時成立 (`pcie_tl_rx.sv:256`) | 部分：UR 只出現在第一包 |
 | CC-45 | Completion 回傳的資料量超過請求 | 錯誤 | 有差異 (G-10)：照常送給應用端，可能超出預留的緩衝 | 未覆蓋 |
 | CC-46 | Completion 永遠不來 | Completion Timeout 後釋放資源並回報 | 已修正：逾時、隔離後釋放 Tag 與預留量 | 已覆蓋 (`pcie_adv_cto_test` 32 Tag 用盡後恢復) |
 | CC-47 | Unexpected Completion 的 Status 為 UR | 不應影響 Received Master Abort | 有差異 (G-24)：仍會設定 | 未覆蓋 |
@@ -503,7 +503,7 @@ flowchart LR
 |---|---|---|
 | Functional coverage | 100% | 排除項目需逐條審查並寫入排除檔 |
 | Line / Statement | 100% | 同上 |
-| Branch / Condition | ≥ 98% | 防禦性分支 (例如 `pcie_tl_rx.sv:517`、`:553` 的第二層長度檢查) 可在說明後排除 |
+| Branch / Condition | ≥ 98% | 防禦性分支 (例如 `pcie_tl_rx.sv:519`、`:555` 的第二層長度檢查) 可在說明後排除 |
 | Toggle | ≥ 95% | 位址高位與計數器高位可能需要專門的測試 |
 | FSM state / transition | 100% | |
 | Assertion | 每個斷言至少成功觸發一次，沒有 vacuous pass |

@@ -50,7 +50,7 @@ Stage 1 的 `pcie_tl_top` 對應用端提供的是自訂的 valid/ready 介面 (
 | `AxREGION`、`AxUSER`、`xUSER` | 沒有 port | AXI4 的選用訊號 | — |
 | AXI 資料寬度 64 / 128 bit | 不支援 | 見 3.1 與 D-03 | — |
 | 不同 ARID 之間的 R 亂序 / 交錯 | 不做 | 見 6.6 與 D-04 | R 嚴格依 AR 接受順序 |
-| Inbound burst 合併 | 不做 | `tgt_*` 介面一次一個 DW，沒有 TLP 長度資訊 (`pcie_tl_rx.sv:350-371`、`pcie_tl_completer.sv:116-132`)，要合併就得猜測或緩衝 | 每個 DW 一筆 `AxLEN=0` 的交易 |
+| Inbound burst 合併 | 不做 | `tgt_*` 介面一次一個 DW，沒有 TLP 長度資訊 (`pcie_tl_rx.sv:352-373`、`pcie_tl_completer.sv:116-132`)，要合併就得猜測或緩衝 | 每個 DW 一筆 `AxLEN=0` 的交易 |
 | Inbound 讀取錯誤回 CA | 做不到 | Target 介面沒有錯誤輸入 (G-22)，要做就得改既有檔案 | 見 7.5 與 D-05 |
 | MSI / MSI-X / INTx | 不做 | TL 沒有 Message TX 路徑 (架構書 1.2) | `irq` 是給 **SoC 本地 CPU** 的 level interrupt，不是 PCIe interrupt |
 | CDC、低功耗介面、AXI parity | 不做 | 全設計單一時脈 `clk`，APB 也用同一個時脈 | — |
@@ -496,7 +496,7 @@ R     : 依 segment table 的順序 (= AR 順序) 從 reorder buffer 讀出
 
 ### 6.4 MRRS 的來源 (G-06) — 開放決策 D-01
 
-問題：規格要求 requester 的 MRd 不得超過 Device Control 的 Max_Read_Request_Size。`pcie_tl_cfg_space` 有解碼這個欄位 (`mrrs = devctl_q[14:12]`，`pcie_tl_cfg_space.sv:184`；reset 值 `010b` = 512B，`:75`)，也拉到了 `pcie_tl_top` 內部 (`pcie_tl_top.sv:144`、`:220`)，但沒有接到任何模組，也沒有輸出 port。Bridge 從 port 上拿不到它。
+問題：規格要求 requester 的 MRd 不得超過 Device Control 的 Max_Read_Request_Size。`pcie_tl_cfg_space` 有解碼這個欄位 (`mrrs = devctl_q[14:12]`，`pcie_tl_cfg_space.sv:184`；reset 值 `010b` = 512B，`:75`)，也拉到了 `pcie_tl_top` 內部 (`pcie_tl_top.sv:145`、`:221`)，但沒有接到任何模組，也沒有輸出 port。Bridge 從 port 上拿不到它。
 
 | 選項 | 作法 | 優點 | 缺點 |
 |---|---|---|---|
@@ -545,7 +545,7 @@ R     : 依 segment table 的順序 (= AR 順序) 從 reorder buffer 讀出
 
 TL 交給應用端的 Completion 流有這些性質 (全部來自 RTL)：
 
-- 只有通過比對的 Completion 才會出現在 `cpl_*` (`pcie_tl_rx.sv:325-327`)；Unexpected 的被 TL 丟掉。
+- 只有通過比對的 Completion 才會出現在 `cpl_*` (`pcie_tl_rx.sv:327-329`)；Unexpected 的被 TL 丟掉。
 - 一個 TLP 的資料是連續的 beat，`cpl_sop` / `cpl_eop` 標出 TLP 邊界；`cpl_tag`、`cpl_status`、`cpl_byte_count`、`cpl_lower_addr`、`cpl_poisoned` 在整個 TLP 期間不變 (`:377-386`)。
 - 不同 Tag 的 Completion 以 TLP 為單位交錯；同一個 Tag 的多個 Completion (Host 在 RCB 邊界分割) 依位址遞增 (PCIe 對 completer 的要求；TB 的 `pcie_rc_responder_seq` 也是這樣做)。
 - `cpl_last` 在該請求最後一個 Completion 的最後一拍成立；`Status ≠ SC` 的 Completion 一律視為最後一個 (架構書 3.7 步驟 5)。
@@ -636,7 +636,7 @@ Host 回的 Completion (到達順序由上而下)：
 
 | 項目 | 行為 | 位置 |
 |---|---|---|
-| 寫入 | MWr 的每個 DW 各做一次 `tgt_wr` 握手。位址 = BAR0 內的 offset (已用 `bar0_mask` 遮罩)、DW 對齊。第一個 DW 用 First BE、最後一個用 Last BE、其餘 `1111`；BE 可能為 0 (zero-length write) 或不連續。`tgt_wr_ready = 0` 時 RX parser 停在 `S_MWR`，**排在後面的所有 TLP (包含 outbound 讀取的 Completion) 都出不來** | `pcie_tl_rx.sv:350-371` |
+| 寫入 | MWr 的每個 DW 各做一次 `tgt_wr` 握手。位址 = BAR0 內的 offset (已用 `bar0_mask` 遮罩)、DW 對齊。第一個 DW 用 First BE、最後一個用 Last BE、其餘 `1111`；BE 可能為 0 (zero-length write) 或不連續。`tgt_wr_ready = 0` 時 RX parser 停在 `S_MWR`，**排在後面的所有 TLP (包含 outbound 讀取的 Completion) 都出不來** | `pcie_tl_rx.sv:352-373` |
 | 讀取位址 | Completer 把 MRd 依 MPS 對齊的區塊分 chunk，每個 chunk 連續發出最多 `mps_dw` 個 `tgt_rd` 握手 (不等資料回來)。chunk 之間 `tgt_rd_valid` 會掉下 | `pcie_tl_completer.sv:116`、`:132`、`:218-223` |
 | 讀取資料 | `tgt_rdata_valid` 沒有 back-pressure，必須依位址發出的順序回傳，沒有 Tag，一拍最多一筆 | 架構書 4.2 |
 | 讀取一律整個 DW | `tgt_rd` 沒有 BE。BE 只影響 Byte Count / Lower Address，不會傳到 target。Zero-length read 也會發出一次 `tgt_rd` (G-19) | 架構書 5.4、G-19 |
@@ -1334,11 +1334,11 @@ RX parser 前進    -> cpl_ready                (恆為 1, 不等任何東西)
 | `p_pending`、`p_valid` | `rtl/pcie_tl_requester.sv:211-212` |
 | Tag 狀態機、Completion Timeout、隔離、link down 時 Tag 回 FREE | `rtl/pcie_tl_requester.sv:243-373` |
 | TX 仲裁 (Cpl / P / NP)、`cpl_p_ahead` | `rtl/pcie_tl_tx.sv:139-168` |
-| `tgt_wr_*` 的位址與 BE；`S_MWR` 等 `tgt_wr_ready` | `rtl/pcie_tl_rx.sv:350-371` |
-| `cpl_*` 輸出、Completion 比對 | `rtl/pcie_tl_rx.sv:325-327`、`:355-359`、`:377-386` |
+| `tgt_wr_*` 的位址與 BE；`S_MWR` 等 `tgt_wr_ready` | `rtl/pcie_tl_rx.sv:352-373` |
+| `cpl_*` 輸出、Completion 比對 | `rtl/pcie_tl_rx.sv:327-329`、`:357-361`、`:379-388` |
 | `tgt_rd_*`、`rd_out` / `rd_stale`、chunk | `rtl/pcie_tl_completer.sv:114-132`、`:218-241` |
 | `mrrs`、`mps`、`bus_master_en` 的解碼；Device Control reset 值 | `rtl/pcie_tl_cfg_space.sv:75`、`:180`、`:183-184` |
-| `mrrs` 在頂層未使用；`CPL_BUF_DEPTH`、`P_DATA_DEPTH`、`CPL_BUDGET` | `rtl/pcie_tl_top.sv:124-135`、`:144`、`:220`、`:335` |
+| `mrrs` 在頂層未使用；`CPL_BUF_DEPTH`、`P_DATA_DEPTH`、`CPL_BUDGET` | `rtl/pcie_tl_top.sv:124-135`、`:145`、`:221`、`:336` |
 | FIFO 深度必須是 2 的次方 | `rtl/pcie_tl_fifo.sv:3` |
 | 介面約定、ordering、link down、poisoned、timeout、gaps | `docs/architecture.md` 4.3、6.3、6.4、9.2–9.5、10 (G-04、G-06、G-07、G-08、G-10、G-19、G-20、G-22) |
 | TB：adv sequence 的前置條件、`app_req`、helper、`link_bounce` | `tb/uvm/seq/pcie_adv_seqs.sv:45-55`、`:136-153`、`:65`、`:171`、`:194`、`:249-256` |

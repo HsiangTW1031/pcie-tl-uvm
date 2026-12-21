@@ -669,10 +669,10 @@ reg_test 對 `INT_ENABLE` 做 walking 1、0 時，`INT_STATUS.LINK_UP` 還沒被
 - `rtl/axi/pcie_axi_regs.sv:144-154`：`int_set` (各子模組的事件、`link_up` 的兩個邊緣、TL 的 `err_*`) 與 `int_clr` (W1C，受 `bm` 遮罩)。`:235`：`int_status_q <= (int_status_q & ~int_clr) | int_set`，設定優先。`:323`：`irq = |(int_status_q & int_enable_q)`。
 - `rtl/axi/pcie_axi_regs.sv:276-313`：讀取多工器 `rd_mux`。`:281`：`CTRL` 讀回 (`CNT_CLR` 讀 0)。`:282-283`：`STATUS` 的組成。`:307`：`ATU_AXI_LIMIT` 讀回時低 12 bit 填 `FFF`。`:315-318`：`prdata` 在 `apb_rd_setup` 那一拍載入。
 - `rtl/axi/pcie_axi_atu.sv:25-28`：每個視窗的命中條件 `w_hit[n]`。`:30-41`：由最高編號往下掃，最後留下的是編號最小的命中視窗；`:38`：轉換公式。
-- `rtl/axi/pcie_tl_axi_top.sv:409-429`：兩份 ATU 查表 (`u_atu_wr`、`u_atu_rd`) 共用 `atu_en/atu_axi_base/atu_axi_limit/atu_pcie_base`。`:461-466`：`u_ob_wr` 接 `ob_en`、`cfg_mps`、ATU。`:518-523`：`u_ob_rd` 接 `ob_en`、`mrrs`、ATU。`:730-734`：`u_regs` 的 `link_up` 與 `cfg_*` 直接來自 `u_tl`。
+- `rtl/axi/pcie_tl_axi_top.sv:419-439`：兩份 ATU 查表 (`u_atu_wr`、`u_atu_rd`) 共用 `atu_en/atu_axi_base/atu_axi_limit/atu_pcie_base`。`:471-476`：`u_ob_wr` 接 `ob_en`、`cfg_mps`、ATU。`:528-533`：`u_ob_rd` 接 `ob_en`、`mrrs`、ATU。`:740-744`：`u_regs` 的 `link_up` 與 `cfg_*` 直接來自 `u_tl`。
 - `rtl/axi/pcie_axi_ob_wr.sv:115`：查表的輸入就是 `s_axi_awaddr`。`:119-127`：AW 的五項檢查，`:125` 是 ATU miss。`:411-419`：`aw_fire` 那一拍鎖住 `stg_pcie` (`:417`) 與 `stg_mps_dw` (`:418`)。`:453-455`：被拒絕的 burst 回 `SLVERR` / `DECERR`。
 - `rtl/axi/pcie_axi_ob_rd.sv:175`：讀取的查表輸入是 `s_axi_araddr`。`:178`、`:197`：AR 握手時取樣 `CTRL.MRRS`，每個 MRd 最多 `min(32 << mrrs, 256)` DW。
-- `rtl/pcie_tl_cfg_space.sv:75`：Device Control reset 值 `2810h` (MRRS = 512B)。`:183-184`：`mps` (上限檢查) 與 `mrrs`。`rtl/pcie_tl_top.sv:144`、`:220`：`mrrs` 只接到 cfg space 的輸出，沒有其他使用者 (G-06)。
+- `rtl/pcie_tl_cfg_space.sv:75`：Device Control reset 值 `2810h` (MRRS = 512B)。`:183-184`：`mps` (上限檢查) 與 `mrrs`。`rtl/pcie_tl_top.sv:145`、`:221`：`mrrs` 只接到 cfg space 的輸出，沒有其他使用者 (G-06)。
 - `tb/axi/sva/pcie_axi_tl_chk.sv:90-92`：D-01 的 bind SVA，送進 TL 的 MRd 請求 (`req_len`) 不得超過 TL 內部的 `mrrs`。
 - `tb/axi/uvm/seq/pcie_axi_apb_seqs.sv:103-137`：初始化 sequence (`:108-111` 輪詢 `STATUS`、`:128` 設 MRRS、`:130-131` 先清 `INT_STATUS` 再設 `INT_ENABLE`、`:133` 最後開 `OB_EN` / `IB_EN`)；`:80-88`：設定一個 ATU 視窗，`EN` 最後寫。`tb/axi/uvm/common/pcie_axi_cfg.sv:188-193`：四個預設視窗；`:159-167`：`IB_BASE`、`MRRS` 等初始值。
 
@@ -1049,7 +1049,7 @@ link 上 5 個 MWr 的 DW0 / DW1：`60000020/010000fc`、`60000008/010000ff`、`
 ### 對應 RTL
 
 - `rtl/axi/pcie_axi_ob_wr.sv:114-117`：AW 握手、ATU 查表位址、4KB 判斷式 `aw_cross`。`:119-127`：5.2 第 1–5 項的優先序。
-- `rtl/axi/pcie_axi_ob_wr.sv:408-418`：`AWREADY` / `WREADY` 是 flop；AW 握手時鎖存轉換後的位址 `stg_pcie` 和 `stg_mps_dw <= size_enc_to_dw(cfg_mps)` (MPS 在 AW 取樣)。`rtl/axi/pcie_tl_axi_top.sv:462` 把 `u_tl` 的 `cfg_mps` 接進 `u_ob_wr`。
+- `rtl/axi/pcie_axi_ob_wr.sv:408-418`：`AWREADY` / `WREADY` 是 flop；AW 握手時鎖存轉換後的位址 `stg_pcie` 和 `stg_mps_dw <= size_enc_to_dw(cfg_mps)` (MPS 在 AW 取樣)。`rtl/axi/pcie_tl_axi_top.sv:472` 把 `u_tl` 的 `cfg_mps` 接進 `u_ob_wr`。
 - `rtl/axi/pcie_axi_atu.sv:27`：視窗命中條件；`:38`：`pcie_addr = {PCIE_BASE + (addr[31:12] − AXI_BASE), addr[11:0]}`，page 內 offset 不變。
 - `rtl/axi/pcie_axi_pkg.sv:45-53`：`strb_class()` 五類；`:58-69`：第一拍的合法 lane 遮罩 `lane_mask()`；`:72-81`：`size_enc_to_dw()` (0 → 32 DW、1 → 64 DW)。
 - `rtl/axi/pcie_axi_ob_wr.sv:211-217`：`w_last` 由 beat 計數決定、`w_mstrb = wstrb & w_mask`、`w_cls`、DW 位址 `w_dwa`。
@@ -1796,13 +1796,13 @@ Host 的 Tag `09`：`00000080 / 000009ff / f0000104`，從 offset `0x104` 讀 12
 
 ### 對應 RTL
 
-- `rtl/pcie_tl_rx.sv:350-353`：RX parser 在 `S_MWR` 對每個 DW 拉 `tgt_wr_valid`，`tgt_wr_ready=0` 就停住 (`f_pop` 跟著停)；`:365-371` `tgt_wr_addr` 每個 DW 加 4，`tgt_wr_be` 第一個用 First BE、最後一個用 Last BE、中間 `1111`。
+- `rtl/pcie_tl_rx.sv:352-355`：RX parser 在 `S_MWR` 對每個 DW 拉 `tgt_wr_valid`，`tgt_wr_ready=0` 就停住 (`f_pop` 跟著停)；`:367-373` `tgt_wr_addr` 每個 DW 加 4，`tgt_wr_be` 第一個用 First BE、最後一個用 Last BE、中間 `1111`。
 - `rtl/pcie_tl_completer.sv:116`：`tgt_rd_valid` 在 `C_FETCH` 且還沒發滿 `chunk` 時成立；`:132` `tgt_rd_addr = cur_addr + 4×issue_cnt`；`:218-223` `chunk = min(remain, to_bound)` (`:91-92` 算到 MPS 邊界的 DW 數)；`:235-238` CplD 的 Byte Count 與 Lower Address。
 - `rtl/axi/pcie_axi_ib.sv:118`：`wr_drop = (be == 0) || !ib_en`；`:123-124` `tgt_wr_ready` 只看 `wr_out < IB_WR_MAX` 和 AW/W 暫存，不看讀取；`:129-130` `b_fire`、`wr_out_nxt`。
 - `rtl/axi/pcie_axi_ib.sv:144-151`：寫入接受時鎖存 `awaddr = {IB_BASE 高位, offset 低位} & ~3`、`awprot` / `awcache` (`IB_AXI_ATTR`)、`wdata`、`wstrb = tgt_wr_be`；`:167-176` 固定的 `awid=0`、`awlen=0`、`awsize=2`、INCR、`wlast=1`、`bready=1`。
 - `rtl/axi/pcie_axi_ib.sv:194-196`：`rd_rise` 與 `tgt_rd_ready = rd_armed && wr_ahead == 0 && rd_out < IB_RD_MAX && AR 暫存可用`；`:237-240` `rd_armed`、`wr_ahead` 的快照與每個 B 遞減 (規則 IB-1)。
 - `rtl/axi/pcie_axi_ib.sv:202`：讀取位址轉換；`:207-209` `tgt_rdata_valid` 只由回傳來源佇列的頭產生，`rresp` 錯誤或 `SYN` 時用 `IB_ERR_RDATA`；`:245-257` 推入佇列並發 AR；`:259` `m_axi_rready` (flop)；`:263-269` 固定的 AR 欄位。
-- `rtl/axi/pcie_tl_axi_top.sv:607-612`：`u_ib` 的例化 (`BAR0_SIZE_LOG2`、`IB_RD_MAX`、`IB_WR_MAX` 由頂層參數傳入)。
+- `rtl/axi/pcie_tl_axi_top.sv:617-622`：`u_ib` 的例化 (`BAR0_SIZE_LOG2`、`IB_RD_MAX`、`IB_WR_MAX` 由頂層參數傳入)。
 
 ### 練習
 
@@ -2503,10 +2503,10 @@ Test 先用 [CfgWr0](learning_guide.md#g-cfg) 把 Device Control 2 的 Completio
 - `rtl/axi/pcie_axi_ob_rd.sv:404`：寫進 reorder buffer 的是 `{cpl_poisoned, cpl_data}`；`:413`：讀出時 bit 32 為 1 就是 `SLVERR`，否則 `OKAY`；終止段 (`p1_ram=0`) 用段的 `st_resp`、資料 0。
 - `rtl/axi/pcie_axi_ob_rd.sv:353-355`：`t_hit = cto_valid && tm_v[cto_tag]`，`t_term` 只在段還沒收完時終止。`:512-526`：段的終止原因「第一個為準」(link down > `rs_reject` > Completion 錯誤 > CTO)。`:537-538`：`cpl_last` 或 `cto_valid` 清掉 tag map。
 - `rtl/axi/pcie_axi_ob_rd.sv:577-589`：讀取路徑的各個事件 (`ev_cto = cto_valid`，所以 `OB_RD_CTO` 每次逾時都設)；`:607-642`：錯誤記錄的優先序 (link abort > not ready > Completion > CTO > AR 檢查)。
-- `rtl/axi/pcie_tl_axi_top.sv:682-699`：各子模組的事件組成 `int_ev`；`:707-711`：寫入與讀取同一拍都有錯誤時，`OB_ERR_*` 記寫入的。
+- `rtl/axi/pcie_tl_axi_top.sv:692-709`：各子模組的事件組成 `int_ev`；`:717-721`：寫入與讀取同一拍都有錯誤時，`OB_ERR_*` 記寫入的。
 - `rtl/axi/pcie_axi_regs.sv:142-154`：`int_set` (子模組事件、`link_up` 的兩個邊緣、TL 的五條 `err_*`) 與 `int_clr` (`pwdata & PSTRB 遮罩`)；`:235`：`int_status_q <= (int_status_q & ~int_clr) | int_set`，設定優先就是這一行。
 - `rtl/axi/pcie_axi_regs.sv:237-247`：`OB_ERR_*` 只在 `VALID=0` (或同一拍解鎖) 時記錄；`:245-246`：W1C `VALID` 需要 `pstrb[0]`。`:287`：`OB_ERR_INFO` 的讀值格式。`:323`：`irq = |(int_status_q & int_enable_q)`。
-- `rtl/pcie_tl_rx.sv:588`：TL 收到 UR Completion 時設 `set_rcv_ur` (Received Master Abort，`rtl/pcie_tl_cfg_space.sv:135`)，不是 `err_ur`。`rtl/pcie_tl_top.sv:184`：`err_cpl_timeout = cto_valid`。
+- `rtl/pcie_tl_rx.sv:590`：TL 收到 UR Completion 時設 `set_rcv_ur` (Received Master Abort，`rtl/pcie_tl_cfg_space.sv:135`)，不是 `err_ur`。`rtl/pcie_tl_top.sv:185`：`err_cpl_timeout = cto_valid`。
 
 ### 練習
 
@@ -2892,7 +2892,7 @@ Test 讓 Host 改成手動模式，收下 MRd 但先不回；接著讓 link 掉�
 ### 對應 RTL
 
 - `rtl/pcie_tl_requester.sv:149-151`：`req_ready` 要求 `link_up && bus_master_en` (例外：link down 後要丟掉的 MWr header)。`:163-178`：`wr_bal` 記帳，`link_up=0` 時載入 `drop_pl` / `drop_hdr`。`:181-198`：三個 FIFO 都以 `clr(!link_up)` 清空。`:200`：`wd_ready = drop_pl_now || (link_up && !pd_full)`。
-- `rtl/pcie_tl_requester.sv:316-320`：link down 時 `rsv_total` 清 0、所有 tag 回 `TS_FREE`。`:82-97`：Tag 從最小的 FREE tag 開始配。`rtl/pcie_tl_rx.sv:114`：`rx_ready = link_up && ...`。`rtl/pcie_tl_rx.sv:325-327`：Completion 只有在 `tag_outstanding` 時才算 expected，否則是 Unexpected。
+- `rtl/pcie_tl_requester.sv:316-320`：link down 時 `rsv_total` 清 0、所有 tag 回 `TS_FREE`。`:82-97`：Tag 從最小的 FREE tag 開始配。`rtl/pcie_tl_rx.sv:114`：`rx_ready = link_up && ...`。`rtl/pcie_tl_rx.sv:327-329`：Completion 只有在 `tag_outstanding` 時才算 expected，否則是 Unexpected。
 - `rtl/axi/pcie_axi_ob_arb.sv:76`：`ok = link_up && bus_master_en`。`:92-103`：`A_IDLE` 在 `ws_fail || !ok` 時進 `A_FLUSH_W`，讀取在 `!ok` 時 `rs_reject`。`:104-112`：`A_HDR_W` 等握手途中 `!ok` 就撤回並 flush。`:113-122`：`A_DATA_W` 不看 `link_up`，送滿 `ws_len` 個 `wd`。`:123-131`：`A_FLUSH_W` 一拍丟一個 DW，結束時 `ws_done && ws_drop`。`:132-140`：`A_HDR_R` 同樣可以 `rs_reject`。`:170-173`：`req_valid = ok`。
 - `rtl/axi/pcie_axi_ob_wr.sv:448-451`：`b_push`、`inflight_n`、`failed = kill_cnt != 0 || !link_up || hd_fail`、`ws_fail`。`:468-469`：`link_up=0` 時 `kill_cnt <= inflight_n`，每個 B 減 1。`:470-471`：`hd_fail` (同一個 burst 有段被丟掉之後，後面的段也丟)。`:456`：`failed || ws_drop` → `SLVERR`。`:502`：`ev_not_ready` 在 B 產生時。
 - `rtl/axi/pcie_axi_ob_rd.sv:235`：`ld_edge = link_up_q && !link_up`。`:298`：`c_fire = cpl_valid && link_up`，link down 的拍上的 Completion 不收。`:360-364`：`ld_hit` (已配置、沒有 `nodata`、沒有終止、`rcv < len`)。`:513-515`：下降緣終止段、`SLVERR`。`:534-535`：tag map 全清。`:581`：`ev_not_ready = rs_reject && !ld_edge`。`:587`：`ev_link_abort`。`:592-605`：`OB_ERR_*` 記最舊的被終止段。

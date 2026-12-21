@@ -433,8 +433,8 @@ tag 07 之前，RC 先用 tag 06 讀 Device Control 得到 reset 值 `00002810` 
 
 ### 對應 RTL
 
-- `rtl/pcie_tl_rx.sv:296`：Type `00100` 依 Fmt[1] 分成 `K_CFGWR0` / `K_CFGRD0`；Fmt[0]=1 (4DW) 判為 `K_BAD` (Malformed)。
-- `rtl/pcie_tl_rx.sv:512-513`：Config 的 Length ≠ 1 或 TC ≠ 0 判為 Malformed。`:527-528`：`cfg_bdf = hdr[2][31:16]`、`cfg_reg = hdr[2][11:2]`。`:571-572`：Function ≠ 0 標成 UR。
+- `rtl/pcie_tl_rx.sv:298`：Type `00100` 依 Fmt[1] 分成 `K_CFGWR0` / `K_CFGRD0`；Fmt[0]=1 (4DW) 判為 `K_BAD` (Malformed)。
+- `rtl/pcie_tl_rx.sv:514-515`：Config 的 Length ≠ 1 或 TC ≠ 0 判為 Malformed。`:529-530`：`cfg_bdf = hdr[2][31:16]`、`cfg_reg = hdr[2][11:2]`。`:573-574`：Function ≠ 0 標成 UR。
 - `rtl/pcie_tl_completer.sv:100-106`：`cfg_wr_en = np_rel_valid && kind==K_CFGWR0 && !ur`，BE 取自 First BE，同一個訊號當作 Bus/Dev 擷取的 enable。`:138-140`：CfgRd0 在取走請求的那一拍把 `cfg_rd_data` 寫進 completion buffer。
 - `rtl/pcie_tl_completer.sv:172-181`：`desc_q.cpl_id <= completer_id` (舊值，G-21)，Byte Count 預設 4、Lower Address 預設 0。`:194-201`：CfgRd0 → CplD Length 1；CfgWr0 → Cpl。
 - `rtl/pcie_tl_cfg_space.sv:126`：BAR0 寫入經 `BAR0_WMASK` 遮罩 (sizing 的關鍵)；`:148-151`：擷取 `bus_q`/`dev_q`；`:179-187`：`mem_en=cmd_q[1]`、`bus_master_en=cmd_q[2]`、`mps` 上限檢查、`completer_id={bus_q, dev_q, FUNC_NUM}`。
@@ -474,7 +474,7 @@ Verilator 例子：tag 00 (CfgRd0 0x000，238 ns) 與 tag 01 (第一個 CfgWr0�
 **練習 5**：假設 RC 送一個 CfgRd0 給 Function 1 (DW0 `04000001`、DW1 `0000xx0f`、DW2 `01010010`)，預測 DUT 回的 TLP (每個 DW)，以及 `err_ur`、`cfg_completer_id` 和 NP credit 的變化。
 <details><summary>答案</summary>
 
-方法：DW2[18:16] = 1 ≠ `completer_id[2:0]` → `np_q.ur=1` (`pcie_tl_rx.sv:571-572`)。completer 看到 `ur` 時送 Status=UR、無資料的 Cpl，Byte Count 維持預設 4 (`pcie_tl_completer.sv:183-191`)；`np_q.ur` 讓 `err_ur` 脈衝一拍 (`pcie_tl_rx.sv:643`)，Device Status 的 Unsupported Request Detected 被設 1。
+方法：DW2[18:16] = 1 ≠ `completer_id[2:0]` → `np_q.ur=1` (`pcie_tl_rx.sv:573-574`)。completer 看到 `ur` 時送 Status=UR、無資料的 Cpl，Byte Count 維持預設 4 (`pcie_tl_completer.sv:183-191`)；`np_q.ur` 讓 `err_ur` 脈衝一拍 (`pcie_tl_rx.sv:645`)，Device Status 的 Unsupported Request Detected 被設 1。
 Verilator 的值 (bus 1、dev 0 已擷取)：DW0 = `0a000000` (Cpl)；DW1 = Completer ID `0100`、Status `001` (bit[15:13] → `0x2000`)、BC 4 → `01002004`；DW2 = `0000` + tag + `00`。不寫暫存器，也不擷取 Bus/Dev，`cfg_completer_id` 保持 `0100`；NPH 仍然歸還 1、NPD 歸還 0。
 這個情境不在 `pcie_tl_enum_test` 裡，但 `pcie_tl_ur_test` 會送 (`pcie_rc_ur_seq` 的 case 7)。用 `make run TEST=pcie_tl_ur_test SEED=1 VERB=UVM_MEDIUM` 跑 (`LINK_MON` 是 UVM_MEDIUM 訊息，Makefile 預設 `VERB=UVM_LOW` 時不會印)，在它的 log 找 `CFGRD0 ... bdf=01:00.1` 那一行 (各 case 順序是隨機的，VCS 的位置會不同)。Verilator seed 1 的例子是 tag 09：request 1122~1130 ns (DW2 = `01010000`，讀 offset 0x000)，回的 Cpl 1166~1174 ns = `0a000000 / 01002004 / 00000900`；`err_ur` 在 1154 ns 那一行為 1、`devsts_q` 0000→0008 (bit3 = UR Detected)、`fc_nph_alloc` 11→12、`fc_npd_alloc` 不變、`cfg_completer_id` 保持 `0100`，和上面的預測一致。
 </details>
@@ -542,7 +542,7 @@ grep LINK_MON pcie_tl_rc_mem_test_1.log | grep "MWR\|MRD\|CPLD" | head -40   # �
 **這個 IP 和真實裝置的差異** (都在 architecture.md)：
 - 沒有 [PHY](#g-dll)/DLL。TLP 直接以 32-bit DW stream 進出，每拍 1 DW (1.2)。
 - RX 是 [store-and-forward](#g-saf)：整包到齊、長度核對過才開始解析 (3.1、9.1)。所以 `wr_valid` 至少比 `rx_eop` 晚幾拍。
-- 只有一個 32-bit BAR0。Address[63:32]≠0 視為 BAR miss：MWr 直接丟掉並發 `err_ur` 脈衝 (Posted 不回 Completion)，MRd 回 Cpl [UR](#g-ur) (3.1 第 5 步；MRd 見 `pcie_tl_rx.sv:569`)。位址低於 4 GB 卻用 4DW header 的請求，spec 規定不能這樣送 (接收端可以選擇當 [Malformed](#g-malformed))，本 IP 照樣接受 (G-17)。
+- 只有一個 32-bit BAR0。Address[63:32]≠0 視為 BAR miss：MWr 直接丟掉並發 `err_ur` 脈衝 (Posted 不回 Completion)，MRd 回 Cpl [UR](#g-ur) (3.1 第 5 步；MRd 見 `pcie_tl_rx.sv:571`)。位址低於 4 GB 卻用 4DW header 的請求，spec 規定不能這樣送 (接收端可以選擇當 [Malformed](#g-malformed))，本 IP 照樣接受 (G-17)。
 - 不檢查 BE 的合法性 (5.4、G-17)。MRd 一律讀整個 DW，BE 只影響 Byte Count 和 Lower Address (5.4)。如果 BAR 後面是 read-clear 的暫存器，這樣讀會有副作用。BAR0 宣告的是 non-prefetchable (表示讀取可能有副作用)，真實設計一般會把 BE 傳給 target，只動被 enable 的 byte。
 - 不檢查 ECRC。TD=1 時 RX 多收 1 DW 後丟掉 (1.2)。ECRC 檢查在 spec 裡是選配，不檢查時忽略 digest 是合法的。
 - RX parser 一次只處理一個 TLP。MRd 在 `S_NP_PUSH` 等 completer 時，後面的 MWr 也會被擋住 (G-08，head-of-line blocking)，下面的例 1 看得到。spec 的 [ordering](#g-ordering) 規則要求 Posted 必須能越過被擋住的 Non-Posted (避免死結)，所以這是真正的 spec 差異。
@@ -662,11 +662,11 @@ CplD header：
 
 ### 對應 RTL
 
-- `rtl/pcie_tl_rx.sv:264-277`：從 `hdr[0..3]` 拆出 Fmt/Type/TD/EP/Length/Requester ID/Tag/BE/Address (278-283 是 Completion 欄位)。`:277` 依 Fmt[0] 選 DW2 或 DW3 當 Address[31:2]，並把 `[1:0]` 補 0。
-- `rtl/pcie_tl_rx.sv:468`：收到 DW0 時用 `f_data[29]` (Fmt[0]) 決定 header 要收 3 個還是 4 個 DW。
-- `rtl/pcie_tl_rx.sv:315`：BAR0 hit = `mem_en` 且 Address[63:32]==0 且 mask 後等於 BAR base。miss 的 MWr 在 `:542` 起的 `K_MWR` 分支丟掉並發 `set_ur`，miss 的 MRd 在 `:569` 標成 UR。
-- `rtl/pcie_tl_rx.sv:365`：`tgt_wr_addr = (wr_addr_q + cnt*4) & bar0_mask`、`tgt_wr_data = f_data`。`:368` 起依 `cnt` 選 First BE / Last BE / `4'hF`。`:546` 在 Length=1 時讓 Last BE 也用 First BE。
-- `rtl/pcie_tl_rx.sv:702-710`：credit 歸還。`np_rel_valid` (= `np_valid && np_ready`，`pcie_tl_completer.sv:95`) 讓 `fc_nph_alloc` 加 1；`pkt_end` 之後 `fc_ph_alloc/fc_pd_alloc` 加上 `S_DECIDE` 算好的 `pend_ph/pend_pd`。
+- `rtl/pcie_tl_rx.sv:266-279`：從 `hdr[0..3]` 拆出 Fmt/Type/TD/EP/Length/Requester ID/Tag/BE/Address (280-285 是 Completion 欄位)。`:279` 依 Fmt[0] 選 DW2 或 DW3 當 Address[31:2]，並把 `[1:0]` 補 0。
+- `rtl/pcie_tl_rx.sv:470`：收到 DW0 時用 `f_data[29]` (Fmt[0]) 決定 header 要收 3 個還是 4 個 DW。
+- `rtl/pcie_tl_rx.sv:317`：BAR0 hit = `mem_en` 且 Address[63:32]==0 且 mask 後等於 BAR base。miss 的 MWr 在 `:544` 起的 `K_MWR` 分支丟掉並發 `set_ur`，miss 的 MRd 在 `:571` 標成 UR。
+- `rtl/pcie_tl_rx.sv:367`：`tgt_wr_addr = (wr_addr_q + cnt*4) & bar0_mask`、`tgt_wr_data = f_data`。`:370` 起依 `cnt` 選 First BE / Last BE / `4'hF`。`:548` 在 Length=1 時讓 Last BE 也用 First BE。
+- `rtl/pcie_tl_rx.sv:704-712`：credit 歸還。`np_rel_valid` (= `np_valid && np_ready`，`pcie_tl_completer.sv:95`) 讓 `fc_nph_alloc` 加 1；`pkt_end` 之後 `fc_ph_alloc/fc_pd_alloc` 加上 `S_DECIDE` 算好的 `pend_ph/pend_pd`。
 - `rtl/pcie_tl_completer.sv:116` / `:132`：`C_FETCH` 時送出 `tgt_rd_valid`、`tgt_rd_addr = cur_addr + issue_cnt*4`。`:205` 用 `calc_byte_count` (`rtl/pcie_tl_pkg.sv:142`) 算總 Byte Count；`:235-238` 填 CplD 的 Byte Count 和 Lower Address。
 - `rtl/pcie_tl_tx.sv:102` 起：`build_cpl_hdr`，`:108` DW1 = `{cpl_id, status, 0, byte_count}`，`:109` DW2 = `{req_id, tag, 0, lower_addr}`。
 
@@ -707,7 +707,7 @@ Verilator：`14190ns fc_ph_alloc=0e fc_pd_alloc=05a` → `14482ns fc_ph_alloc=0f
 **4.** 如果 RC 把例 2 的 MRd 改用 4DW header 送：`20000002 / 000016ff / 00000000 / f0000734`，DUT 會怎麼處理？如果 DW2 改成 `00000001` 呢？
 <details><summary>答案</summary>
 
-方法：看 `pcie_tl_rx.sv:468` (Fmt[0] 決定收 4 DW)、`:277` (4DW 時位址取 DW3)、`:315` (BAR hit 要求 Address[63:32]==0)。
+方法：看 `pcie_tl_rx.sv:470` (Fmt[0] 決定收 4 DW)、`:279` (4DW 時位址取 DW3)、`:317` (BAR hit 要求 Address[63:32]==0)。
 
 - DW2 = 0：`h_addr_hi`=0，所以仍然 hit，回的 CplD 和例 2 完全相同 (Byte Count 8、LA 0x34)。spec 規定 4 GB 以下必須用 3DW，但依 architecture.md G-17，本 IP 不擋這種情況。
 - DW2 = 1：位址是 0x1_F0000734，BAR miss，所以回 Cpl (Fmt `000`、Type `01010`，DW0 = `0a000000`)，Status=`001` (UR)，不帶資料。Byte Count / Lower Address 仍照原請求算 (8 / 0x34，見 `pcie_tl_completer.sv` 的 `np_req.ur` 分支)。parser 在 `S_NP_PUSH` 握手時也會發一個 `err_ur` 脈衝。`pcie_adv_bar_len_test` 裡有 4DW 的直接測試 (`mwr_4dw`、`mrd_4dw`)，可以用來看真的波形。
@@ -760,7 +760,7 @@ grep LINK_MON pcie_tl_mps128_test_1.log | grep -E "DUT -> RC : MRD|RC -> DUT : C
 
 ### 背景
 
-**MPS (Max_Payload_Size)**：一個 [TLP](#g-tlp) 最多能帶多少 payload。軟體寫在 [Device Control](#g-devctl) 的 bit[7:5]：`000`=128B、`001`=256B。Device Capabilities bit[2:0] 宣告硬體能支援的上限 (本 IP 讀回 `00008001`，支援 256B)。規格上這些暫存器是用「PCIe Capability 起點 + 偏移」來定義的：Device Capabilities 是 +0x04、Device Control 是 +0x08、Link Control 是 +0x10。本 IP 的 Capability Pointer (0x34) = 0x40，所以實際位址是 0x44 / 0x48 / 0x50，換一顆 IP 時要先看它的 Capability 放在哪裡。MPS 同時限制 [MWr](#g-mwr) 和 CplD。收到 payload 超過 MPS 的 TLP 是 [Malformed](#g-malformed) (本 IP：`pcie_tl_rx.sv:511` 檢查 MWr、`:514` 檢查 CplD)。本 IP 的生效值 = min(DevCtl[7:5], MPS_SUPPORTED) (`pcie_tl_cfg_space.sv:183`)。
+**MPS (Max_Payload_Size)**：一個 [TLP](#g-tlp) 最多能帶多少 payload。軟體寫在 [Device Control](#g-devctl) 的 bit[7:5]：`000`=128B、`001`=256B。Device Capabilities bit[2:0] 宣告硬體能支援的上限 (本 IP 讀回 `00008001`，支援 256B)。規格上這些暫存器是用「PCIe Capability 起點 + 偏移」來定義的：Device Capabilities 是 +0x04、Device Control 是 +0x08、Link Control 是 +0x10。本 IP 的 Capability Pointer (0x34) = 0x40，所以實際位址是 0x44 / 0x48 / 0x50，換一顆 IP 時要先看它的 Capability 放在哪裡。MPS 同時限制 [MWr](#g-mwr) 和 CplD。收到 payload 超過 MPS 的 TLP 是 [Malformed](#g-malformed) (本 IP：`pcie_tl_rx.sv:513` 檢查 MWr、`:516` 檢查 CplD)。本 IP 的生效值 = min(DevCtl[7:5], MPS_SUPPORTED) (`pcie_tl_cfg_space.sv:183`)。
 
 **為什麼要拆**：MRd 本身不帶資料，[Length](#g-length) 欄位最大可以表示 1024 DW (規格上 Requester 送出的長度還不能超過 [Max_Read_Request_Size](#g-mrrs)，也就是 Device Control bit[14:12]；本 IP 沒有遵守，見 G-06)。但回應的 CplD 每個都不能超過 MPS，所以一筆讀取常常要用好幾個 CplD 回。同一個請求的多個 CplD 依位址遞增的順序回來。不同請求 (不同 [Transaction ID](#g-tag)) 的 CplD 之間沒有順序保證，可以交錯。
 
@@ -890,7 +890,7 @@ grep LINK_MON pcie_tl_mps128_test_1.log | grep -E "DUT -> RC : MRD|RC -> DUT : C
 - `rtl/pcie_tl_completer.sv:219`：`chunk = min(remain, to_bound)`，決定這個 CplD 的 Length。
 - `rtl/pcie_tl_completer.sv:235-238`：BC 填 `bc_rem`，LA 第一個 chunk 填 `{cur_addr[6:2], first_be_offset}`，之後填 `{cur_addr[6:2],2'b00}`。
 - `rtl/pcie_tl_completer.sv:248-249`：送完一個 CplD 後更新 `bc_rem`，第一個 chunk 要把 First BE 的 offset 加回來。
-- `rtl/pcie_tl_pkg.sv:107-117`：`cpl_is_last()`，用 `BC + LA[1:0] <= Length×4` 判斷最後一個。rx 在 `rtl/pcie_tl_rx.sv:323` 呼叫它 (`h_cpl_last`)，`:586` 存進 `cq_last`，`:381` 再和 `cpl_eop` 做 AND 得到 `cpl_last`。[Completion timeout](#g-cto) 的 ingress snoop 也在 `:187` 用同一個函式。
+- `rtl/pcie_tl_pkg.sv:107-117`：`cpl_is_last()`，用 `BC + LA[1:0] <= Length×4` 判斷最後一個。rx 在 `rtl/pcie_tl_rx.sv:325` 呼叫它 (`h_cpl_last`)，`:588` 存進 `cq_last`，`:383` 再和 `cpl_eop` 做 AND 得到 `cpl_last`。[Completion timeout](#g-cto) 的 ingress snoop 也在 `:189` 用同一個函式。
 
 ### 練習
 
@@ -910,7 +910,7 @@ Verilator：Length=0x20=32 DW，BC=0x32B=811，Status=000，LA=0x00 (起點 offs
 **3.** mps128 log 中 app 讀取 tag 04 (`addr=...ae6cf438 len=128 be=1111/1111`) 的 Host CplD 是：`bc=512 la=38 len=18`、`bc=440 la=00 len=32`、`bc=312 la=00 len=16`、`bc=248 la=40 len=16`、`bc=184 la=00 len=32`、`bc=56 la=00 len=14`。為什麼第 4 個的 LA 是 0x40？哪一個會讓 `cpl_last=1`？在你的波形上用同樣方法找一個 LA=40 的 CplD。
 <details><summary>答案</summary>
 方法：逐一累加起始位址 (前一個起點 + Length×4)，LA = 起點[6:0]，再對每個 CplD 套 `BC+LA[1:0] ≤ Len×4`。
-起點依序是 0x438 (到 64B 邊界 2 DW，到 MPS 邊界 0x480 是 18 DW；Host 選 2+16、選 2+32 再被截短，或不切 (128 被截短)，結果都是 18，只有選 2+0 才會不一樣)、0x480、0x500、0x540、0x580、0x600。第 4 個從 0x540 開始，因為第 3 個只走了 16 DW (64B)，停在 64B 邊界，不是 128B 邊界，所以 LA=0x540&0x7F=0x40。這正是 Root Complex 的 RCB=64B 允許的切點 (Endpoint 當 Completer 時就不能這樣切)。前 5 個 BC 都大於 Len×4。第 6 個 56+0 ≤ 56，所以它的 eop 拍 `cpl_last=1`，在 `cpl_valid && cpl_ready` 成立的那一拍釋放 tag 04 (`pcie_tl_rx.sv:676`)。
+起點依序是 0x438 (到 64B 邊界 2 DW，到 MPS 邊界 0x480 是 18 DW；Host 選 2+16、選 2+32 再被截短，或不切 (128 被截短)，結果都是 18，只有選 2+0 才會不一樣)、0x480、0x500、0x540、0x580、0x600。第 4 個從 0x540 開始，因為第 3 個只走了 16 DW (64B)，停在 64B 邊界，不是 128B 邊界，所以 LA=0x540&0x7F=0x40。這正是 Root Complex 的 RCB=64B 允許的切點 (Endpoint 當 Completer 時就不能這樣切)。前 5 個 BC 都大於 Len×4。第 6 個 56+0 ≤ 56，所以它的 eop 拍 `cpl_last=1`，在 `cpl_valid && cpl_ready` 成立的那一拍釋放 tag 04 (`pcie_tl_rx.sv:678`)。
 </details>
 
 **4.** 預測：RC 對 BAR0 offset 0x1FC 發 MRd，Length=2、First BE=1100、Last BE=0011，MPS=128B。DUT 會回什麼？
@@ -1157,8 +1157,8 @@ log 裡 tag 0 這筆讀取的三個 CplD (`grep "RC -> DUT : CPLD" pcie_tl_app_d
 - `rtl/pcie_tl_requester.sv:87-96`: 從 31 往 0 掃 (`:90`)，最後留下的就是最小的空 tag；`:97` 把它接到 `req_tag`；`:110-111` 在 len=1 時把 Last BE 清 0，MWr 的 Tag 填 0。
 - `rtl/pcie_tl_requester.sv:117`: `cpl_rsv()` 計算預留量 `len + 4×(ceil(len/16)+1)`；`:128` 是 `rsv_ok` 的比較式。
 - `rtl/pcie_tl_tx.sv:86-87`: `is64 = addr[63:32] != 0`，`fmt = {0, wr, is64}`；`:90` 組出 DW1 = {Requester ID, Tag, Last BE, First BE}；`:142-155` 是仲裁: Cpl 只有在沒有比它早排入的 P header 時 (`cpl_p_ahead == 0`，`:147`) 才優先，其次是 P (P 佇列不空時會擋住 NP，`:149-150`)，最後才是 NP。
-- `rtl/pcie_tl_rx.sv:325-326`: `h_cpl_expected` 條件為 Requester ID 相符、Tag[7:5]=0、`tag_outstanding[tag]`；`:378-381` 產生 `cpl_sop/eop/last`；`:676` 在最後一拍握手時發出 `tag_free_valid`。
-- `rtl/pcie_tl_top.sv:390`: TX 的 `requester_id` 接 `completer_id`。後者由 `rtl/pcie_tl_cfg_space.sv:187` 組成 `{bus_q, dev_q, FUNC_NUM}`，bus/dev 在 `:149-150` 從 CfgWr0 擷取。
+- `rtl/pcie_tl_rx.sv:327-328`: `h_cpl_expected` 條件為 Requester ID 相符、Tag[7:5]=0、`tag_outstanding[tag]`；`:380-383` 產生 `cpl_sop/eop/last`；`:678` 在最後一拍握手時發出 `tag_free_valid`。
+- `rtl/pcie_tl_top.sv:391`: TX 的 `requester_id` 接 `completer_id`。後者由 `rtl/pcie_tl_cfg_space.sv:187` 組成 `{bus_q, dev_q, FUNC_NUM}`，bus/dev 在 `:149-150` 從 CfgWr0 擷取。
 
 ### 練習
 
@@ -1206,7 +1206,7 @@ Verilator 的例子: `40000008 / 010000ff / a6278698` (4406ns 起)，Len=8，需
 依 RTL 推論 (這是本 IP 的行為，不是 spec 條文):
 - `pcie_tl_requester.sv:149-151` 讓 `req_ready` 對新的 MWr / MRd 都變成 0。
 - 已經在 P/NP 佇列裡的請求照樣送出，因為 `pcie_tl_tx.sv` 沒有 BME 輸入。這一點和 spec 不一致：spec 規定 BME=0 時 Function 不可以再發 Memory / IO Request，所以佇列裡的請求照樣送出算是本 IP 的偏離。
-- outstanding 讀取的 CplD 照樣比對、交付，因為 `pcie_tl_rx.sv:325-326` 的條件不含 BME，tag 也會正常釋放。spec 只禁止發出新的請求，沒有要求丟掉已 outstanding 請求的 Completion。
+- outstanding 讀取的 CplD 照樣比對、交付，因為 `pcie_tl_rx.sv:327-328` 的條件不含 BME，tag 也會正常釋放。spec 只禁止發出新的請求，沒有要求丟掉已 outstanding 請求的 Completion。
 
 驗證方法: 自己寫一個 sequence，在 CplD 回來前送 CfgWr 0x004 ← 0x2 (保留 Memory Space Enable、清掉 BME)，觀察 `cfg_bus_master_en`、`req_ready`、`cpl_last`、`tag_busy`。
 </details>
@@ -1417,7 +1417,7 @@ Target 端 (`wr_ready` 只有 40%) 很慢才寫完：
 - `rtl/pcie_tl_tx.sv:122`：`p_ok`/`np_ok`/`cpl_ok` 的組合 (`:124` 的 MRd 只檢查 NPH)。
 - `rtl/pcie_tl_tx.sv:150`：`sel_p = p_valid && p_ok;`，P 佇列不空時 NP 和較新的 Cpl 都等 (完整的仲裁在 `:142-155`，`:147` 是 Cpl 的 `cpl_p_ahead == 0` 條件)。
 - `rtl/pcie_tl_tx.sv:228`：T_IDLE 選中時累加 `fc_ph_cons`/`fc_pd_cons` (Cpl 在 `:234`、NP 在 `:240`)。
-- `rtl/pcie_tl_rx.sv:494`：解析 header 時 (S_DECIDE) 算出這個 TLP 結束時要還的 credit (`pend_ph`/`pend_pd`/`pend_nph`/`pend_npd`，`:498-505`)；`:706` 在 `pkt_end` 時把 P 的 credit 加到 `fc_ph_alloc`/`fc_pd_alloc`；`:698` 是被丟掉的 NP (例如 [Malformed](#g-malformed)) 在 `pkt_end` 歸還。正常 NP 的釋放在 `:702`，訊號來自 `rtl/pcie_tl_completer.sv:95` 的 `np_rel_valid = np_valid && np_ready`。
+- `rtl/pcie_tl_rx.sv:496`：解析 header 時 (S_DECIDE) 算出這個 TLP 結束時要還的 credit (`pend_ph`/`pend_pd`/`pend_nph`/`pend_npd`，`:500-507`)；`:708` 在 `pkt_end` 時把 P 的 credit 加到 `fc_ph_alloc`/`fc_pd_alloc`；`:700` 是被丟掉的 NP (例如 [Malformed](#g-malformed)) 在 `pkt_end` 歸還。正常 NP 的釋放在 `:704`，訊號來自 `rtl/pcie_tl_completer.sv:95` 的 `np_rel_valid = np_valid && np_ready`。
 
 ### 練習
 
@@ -1661,11 +1661,11 @@ req_if (--when cpl_valid,cpl_ready)
 
 ### 對應 RTL
 
-- `rtl/pcie_tl_rx.sv:269`：`h_ep = hdr[0][14] && h_fmt[1]`，EP 只對帶 data 的 TLP 解碼。
-- `rtl/pcie_tl_rx.sv:315`：`h_bar_hit` = MSE && 位址高 32 bit 為 0 && 位址落在 BAR0 範圍內。
-- `rtl/pcie_tl_rx.sv:510`：store-and-forward 長度檢查 `pkt_len_q != hdr_len + h_exp_dw` → Malformed。
-- `rtl/pcie_tl_rx.sv:547-554`：MWr 沒打中 BAR0 → `set_ur` + `S_DROP` (posted UR)；打中但 EP=1 → `set_poison_req` + `S_DROP`。
-- `rtl/pcie_tl_rx.sv:569` 與 `:642-643`：MRd 沒打中 BAR0 → `np_q.ur`；在 `S_NP_PUSH` 被 completer 接受 (`np_ready`) 時才設 `set_ur` (poisoned CfgWr0 改設 `set_poison_req`)。這兩個都是 register，`err_ur` / `err_poisoned` 會在下一拍出現。NPH credit 由 completer 的 `np_rel_valid` (`pcie_tl_completer.sv:95`) 歸還。
+- `rtl/pcie_tl_rx.sv:271`：`h_ep = hdr[0][14] && h_fmt[1]`，EP 只對帶 data 的 TLP 解碼。
+- `rtl/pcie_tl_rx.sv:317`：`h_bar_hit` = MSE && 位址高 32 bit 為 0 && 位址落在 BAR0 範圍內。
+- `rtl/pcie_tl_rx.sv:512`：store-and-forward 長度檢查 `pkt_len_q != hdr_len + h_exp_dw` → Malformed。
+- `rtl/pcie_tl_rx.sv:549-556`：MWr 沒打中 BAR0 → `set_ur` + `S_DROP` (posted UR)；打中但 EP=1 → `set_poison_req` + `S_DROP`。
+- `rtl/pcie_tl_rx.sv:571` 與 `:644-645`：MRd 沒打中 BAR0 → `np_q.ur`；在 `S_NP_PUSH` 被 completer 接受 (`np_ready`) 時才設 `set_ur` (poisoned CfgWr0 改設 `set_poison_req`)。這兩個都是 register，`err_ur` / `err_poisoned` 會在下一拍出現。NPH credit 由 completer 的 `np_rel_valid` (`pcie_tl_completer.sv:95`) 歸還。
 - `rtl/pcie_tl_completer.sv:183-189`：UR Cpl 的 Status = `CPL_UR`，MRd 用 `calc_byte_count` 和 `{addr[6:2], first_be_offset}` 填 BC / LA。`rtl/pcie_tl_tx.sv:108` 組出 DW1 `{cpl_id, status, 1'b0, byte_count}`。`rtl/pcie_tl_cfg_space.sv:134-146` 是錯誤事件設 status bit 的地方。
 
 ### 練習
@@ -1677,7 +1677,7 @@ req_if (--when cpl_valid,cpl_ready)
 
 **2.** `pcie_tl_err_test` 裡有一個 MWr，DW0 = `40000044`、位址 0xF0000000 (我的 run 是 1282ns sop、1562ns eop)。長度檢查會過嗎？為什麼還是 `err_malformed`？`fc_pd_alloc` 會加多少？
 <details><summary>答案</summary>
-Length = 0x44 = 68 DW，實際 DW 數 = 3 + 68 = 71 = 0x47 (`u_rx.pkt_len_q = 047`)，長度檢查會過。但 enumeration 把 Device Control 設成 0x2830，bit[7:5] = 001 → MPS = 256 B = 64 DW，68 > 64，所以 `rx.sv:511` 的 MPS 檢查判成 Malformed (1582ns `err_malformed`)。Credit = (68+3)>>2 = 17 = 0x11，實測 `fc_pd_alloc` 0x040 → 0x051 (1858ns)，PH 0x08 → 0x09。因為要先 `S_DROP` 把 68 個 DW 從 buffer 清掉，credit 比 `err_malformed` 晚了約 270 ns 才還。
+Length = 0x44 = 68 DW，實際 DW 數 = 3 + 68 = 71 = 0x47 (`u_rx.pkt_len_q = 047`)，長度檢查會過。但 enumeration 把 Device Control 設成 0x2830，bit[7:5] = 001 → MPS = 256 B = 64 DW，68 > 64，所以 `rx.sv:513` 的 MPS 檢查判成 Malformed (1582ns `err_malformed`)。Credit = (68+3)>>2 = 17 = 0x11，實測 `fc_pd_alloc` 0x040 → 0x051 (1858ns)，PH 0x08 → 0x09。因為要先 `S_DROP` 把 68 個 DW 從 buffer 清掉，credit 比 `err_malformed` 晚了約 270 ns 才還。
 </details>
 
 **3.** Poison test 第一階段結尾，CfgRd 0x004 讀到 `80100006`，0x048 讀到 `000a2830`。逐 bit 解讀 Status 與 Device Status。接著 RC 先寫 `b1000006` 到 0x004，再寫 `00022830` 到 0x048，再讀回 0x048 會是多少？
@@ -1687,7 +1687,7 @@ Length = 0x44 = 68 DW，實際 DW 數 = 3 + 68 = 71 = 0x47 (`u_rx.pkt_len_q = 04
 
 **4.** 預測：對 Interrupt Line (reg 0x03C) 送一個 EP=1 的 CfgWr0 (Function 0)，會看到哪個 `err_*`？Cpl Status 是多少？Interrupt Line 的值會變嗎？在你的 poison test 波形裡驗證。
 <details><summary>答案</summary>
-依 architecture 9.4 與 `rx.sv:565-567`：`np_q.ur = 1` 且 `np_poison_q = 1`，所以回 Cpl UR，但 `S_NP_PUSH` 拉的是 `err_poisoned` 而不是 `err_ur`，暫存器不會被寫。我的 run：CfgWr0 tag 0x0b、data 0x5A、ep=1 → 1186000 `EV_POISONED`，1202000 Cpl `sts=1`；接著 CfgRd 0x03C 讀回 `000000a5`，還是之前正常寫進去的 0xA5。
+依 architecture 9.4 與 `rx.sv:567-569`：`np_q.ur = 1` 且 `np_poison_q = 1`，所以回 Cpl UR，但 `S_NP_PUSH` 拉的是 `err_poisoned` 而不是 `err_ur`，暫存器不會被寫。我的 run：CfgWr0 tag 0x0b、data 0x5A、ep=1 → 1186000 `EV_POISONED`，1202000 Cpl `sts=1`；接著 CfgRd 0x03C 讀回 `000000a5`，還是之前正常寫進去的 0xA5。
 </details>
 
 **5.** 在你的 poison test 裡找一筆 `cpl_poisoned=1` 的 completion，從 RX 的 CplD header 算出 app 端應該看到的 `cpl_byte_count`、`cpl_lower_addr`、`cpl_last`。
@@ -1756,7 +1756,7 @@ grep -n "CfgWr  0x068 <- 00000001\|dropping read\|answered .* late\|SB_CTO\|EV_U
 
 「收到」的判斷以 Completion 進入 RX buffer 為準（ingress snoop，在 DW2 那一拍用 `cpl_is_last()` 判斷是不是最後一筆），不是以交給應用端的時間為準。所以應用端收得慢不會造成誤判。
 
-**逾時之後**：`cto_valid` 拉一拍，同一拍 `cto_tag` 是逾時的 Tag；`err_cpl_timeout` 是同一個 pulse（`pcie_tl_top.sv:184`）；Device Status bit 1（暫存器 bit 17，Non-Fatal Error Detected）設成 1。注意 `cto_tag` 其實就是 `scan_idx`，每個 cycle 都在變，只有 `cto_valid=1` 那一拍才有意義。依規格，Completion Timeout 屬於 Uncorrectable 錯誤，預設嚴重度是 Non-Fatal：即使沒有 [AER](#g-aer)，只要 Device Control 的 Non-Fatal Error Reporting Enable = 1，裝置就要送 ERR_NONFATAL [Message](#g-msg)；有 AER 的裝置還會在 AER 的 Uncorrectable Error [Status](#g-cpl-status) 記下 Completion Timeout。這個 IP 沒有 AER，也不送任何錯誤 Message（architecture.md 9.5、G-05）。
+**逾時之後**：`cto_valid` 拉一拍，同一拍 `cto_tag` 是逾時的 Tag；`err_cpl_timeout` 是同一個 pulse（`pcie_tl_top.sv:185`）；Device Status bit 1（暫存器 bit 17，Non-Fatal Error Detected）設成 1。注意 `cto_tag` 其實就是 `scan_idx`，每個 cycle 都在變，只有 `cto_valid=1` 那一拍才有意義。依規格，Completion Timeout 屬於 Uncorrectable 錯誤，預設嚴重度是 Non-Fatal：即使沒有 [AER](#g-aer)，只要 Device Control 的 Non-Fatal Error Reporting Enable = 1，裝置就要送 ERR_NONFATAL [Message](#g-msg)；有 AER 的裝置還會在 AER 的 Uncorrectable Error [Status](#g-cpl-status) 記下 Completion Timeout。這個 IP 沒有 AER，也不送任何錯誤 Message（architecture.md 9.5、G-05）。
 
 **遲到的 Completion**：Tag 已經不是 outstanding，所以 RX 會把它判成 Unexpected Completion（`err_unexp_cpl`）並丟掉。規格還要求把 Unexpected Completion 當成錯誤記錄（Uncorrectable、預設 Non-Fatal，通常當成 Advisory Non-Fatal 處理）；這個 IP 只輸出 `err_unexp_cpl` 一拍 pulse，沒有任何狀態位元（G-05）。因為 Tag 還在 QUAR，不會被配給新請求，所以這筆遲到的資料不會被誤認成新請求的回應；預留量還沒釋放，所以它也不會把 RX buffer 塞爆。限制是：Tag 回到 FREE 的時間落在送出後 (2L, 2.5L]，再加上掃描和 DRAIN 的延遲（architecture.md 9.5「限制」寫成「約 2.25L」），保證受保護的只到 2L，比這更晚到的 Completion 就可能不在保護範圍內。
 
@@ -1896,7 +1896,7 @@ Tag 1 的生命週期（節錄，配 tag 那兩拍和 `tage` 中間的 +1 省略
 - `rtl/pcie_tl_requester.sv:263`、`:269`：依 DevCtl2 選 `ep_last`（0001b → 15，即 E = 16 us），`epoch = us_tick && cto_ep >= ep_last`。
 - `rtl/pcie_tl_requester.sv:290`：`cto_fire` = ACTIVE && age≥5 && 不在 `cpl_hold`/`arrive_final` && 沒有 disable；:299-300 `cto_valid=cto_fire`、`cto_tag=scan_idx`。
 - `rtl/pcie_tl_requester.sv:340-366`：每個 Tag 的狀態轉移（QUEUED→ACTIVE、ACTIVE→QUAR、QUAR→DRAIN、DRAIN→FREE）。
-- `rtl/pcie_tl_rx.sv:183`：ingress snoop 在 DW2 產生 `arrive_final_valid`；:326 `h_cpl_expected` 要求 `tag_outstanding`，不符時 :590-592 設 `set_unexp` 並進 `S_DROP` 丟棄。
+- `rtl/pcie_tl_rx.sv:185`：ingress snoop 在 DW2 產生 `arrive_final_valid`；:328 `h_cpl_expected` 要求 `tag_outstanding`，不符時 :592-594 設 `set_unexp` 並進 `S_DROP` 丟棄。
 
 ### 練習
 1. 在你的波形裡找到 phase C 那筆遲到的 CplD，解出 Byte Count、Lower Address、Length，判斷它算不算「最後一筆」，並說明為什麼 `cpl_valid` 沒有起來。
