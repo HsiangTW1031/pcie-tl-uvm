@@ -208,30 +208,40 @@ module pcie_tl_axi_top
     return (v > 0) && ((v & (v - 1)) == 0);
   endfunction
 
-  initial begin
-    if (S_AXI_ID_W < 1 || S_AXI_ID_W > 16)
-      $fatal(1, "pcie_tl_axi_top: S_AXI_ID_W must be 1..16 (%0d)", S_AXI_ID_W);
-    if (M_AXI_ID_W < 1)
-      $fatal(1, "pcie_tl_axi_top: M_AXI_ID_W must be >= 1 (%0d)", M_AXI_ID_W);
-    if (ATU_NUM < 1 || ATU_NUM > 8)
-      $fatal(1, "pcie_tl_axi_top: ATU_NUM must be 1..8 (%0d)", ATU_NUM);
-    if (!is_pow2(OB_WBUF_DW) || OB_WBUF_DW < (32 << MPS_SUPPORTED))
-      $fatal(1, "pcie_tl_axi_top: OB_WBUF_DW must be a power of two >= %0d (%0d)",
-             32 << MPS_SUPPORTED, OB_WBUF_DW);
-    if (!is_pow2(OB_WSEG_DEPTH) || OB_WSEG_DEPTH < 2)
-      $fatal(1, "pcie_tl_axi_top: OB_WSEG_DEPTH must be a power of two >= 2 (%0d)", OB_WSEG_DEPTH);
-    if (!is_pow2(OB_RBUF_DW) || OB_RBUF_DW < 256)
-      $fatal(1, "pcie_tl_axi_top: OB_RBUF_DW must be a power of two >= 256 (%0d)", OB_RBUF_DW);
-    if (!is_pow2(OB_RSEG_MAX) || OB_RSEG_MAX < 2 || OB_RSEG_MAX > 32)
-      $fatal(1, "pcie_tl_axi_top: OB_RSEG_MAX must be a power of two in 2..32 (%0d)", OB_RSEG_MAX);
-    if (!is_pow2(OB_AR_DEPTH) || OB_AR_DEPTH < 2)
-      $fatal(1, "pcie_tl_axi_top: OB_AR_DEPTH must be a power of two >= 2 (%0d)", OB_AR_DEPTH);
-    if (!is_pow2(IB_RD_MAX) || IB_RD_MAX < 2)
-      $fatal(1, "pcie_tl_axi_top: IB_RD_MAX must be a power of two >= 2 (%0d)", IB_RD_MAX);
-    if (IB_WR_MAX < 1 || IB_WR_MAX > 15)
-      $fatal(1, "pcie_tl_axi_top: IB_WR_MAX must be 1..15 (%0d)", IB_WR_MAX);
-    if (BAR0_SIZE_LOG2 > 31)
-      $fatal(1, "pcie_tl_axi_top: BAR0_SIZE_LOG2 must be <= 31 for IB_BASE (%0d)", BAR0_SIZE_LOG2);
+  // Elaboration-time checks: stop simulation and synthesis alike on a bad parameter.
+  if (S_AXI_ID_W < 1 || S_AXI_ID_W > 16) begin : g_chk_s_id_w
+    $fatal(1, "pcie_tl_axi_top: S_AXI_ID_W must be 1..16 (%0d)", S_AXI_ID_W);
+  end
+  if (M_AXI_ID_W < 1) begin : g_chk_m_id_w
+    $fatal(1, "pcie_tl_axi_top: M_AXI_ID_W must be >= 1 (%0d)", M_AXI_ID_W);
+  end
+  if (ATU_NUM < 1 || ATU_NUM > 8) begin : g_chk_atu_num
+    $fatal(1, "pcie_tl_axi_top: ATU_NUM must be 1..8 (%0d)", ATU_NUM);
+  end
+  if (!is_pow2(OB_WBUF_DW) || OB_WBUF_DW < (32 << MPS_SUPPORTED)) begin : g_chk_ob_wbuf
+    $fatal(1, "pcie_tl_axi_top: OB_WBUF_DW must be a power of two >= %0d (%0d)",
+           32 << MPS_SUPPORTED, OB_WBUF_DW);
+  end
+  if (!is_pow2(OB_WSEG_DEPTH) || OB_WSEG_DEPTH < 2) begin : g_chk_ob_wseg
+    $fatal(1, "pcie_tl_axi_top: OB_WSEG_DEPTH must be a power of two >= 2 (%0d)", OB_WSEG_DEPTH);
+  end
+  if (!is_pow2(OB_RBUF_DW) || OB_RBUF_DW < 256) begin : g_chk_ob_rbuf
+    $fatal(1, "pcie_tl_axi_top: OB_RBUF_DW must be a power of two >= 256 (%0d)", OB_RBUF_DW);
+  end
+  if (!is_pow2(OB_RSEG_MAX) || OB_RSEG_MAX < 2 || OB_RSEG_MAX > 32) begin : g_chk_ob_rseg
+    $fatal(1, "pcie_tl_axi_top: OB_RSEG_MAX must be a power of two in 2..32 (%0d)", OB_RSEG_MAX);
+  end
+  if (!is_pow2(OB_AR_DEPTH) || OB_AR_DEPTH < 2) begin : g_chk_ob_ar
+    $fatal(1, "pcie_tl_axi_top: OB_AR_DEPTH must be a power of two >= 2 (%0d)", OB_AR_DEPTH);
+  end
+  if (!is_pow2(IB_RD_MAX) || IB_RD_MAX < 2) begin : g_chk_ib_rd
+    $fatal(1, "pcie_tl_axi_top: IB_RD_MAX must be a power of two >= 2 (%0d)", IB_RD_MAX);
+  end
+  if (IB_WR_MAX < 1 || IB_WR_MAX > 15) begin : g_chk_ib_wr
+    $fatal(1, "pcie_tl_axi_top: IB_WR_MAX must be 1..15 (%0d)", IB_WR_MAX);
+  end
+  if (BAR0_SIZE_LOG2 > 31) begin : g_chk_bar0_size
+    $fatal(1, "pcie_tl_axi_top: BAR0_SIZE_LOG2 must be <= 31 for IB_BASE (%0d)", BAR0_SIZE_LOG2);
   end
 
   // ---------------------------------------------------------------------------

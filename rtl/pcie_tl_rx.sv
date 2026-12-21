@@ -120,9 +120,11 @@ module pcie_tl_rx
     else if (rx_valid && rx_ready)    in_cnt <= rx_eop ? 11'd0 : in_cnt_nxt;
   end
 
-  initial if (RX_MAX_PKTS > 510)
+  // Elaboration-time check: stops simulation and synthesis alike on a bad parameter.
+  if (RX_MAX_PKTS > 510) begin : g_chk_max_pkts
     $fatal(1, "pcie_tl_rx: RX_MAX_PKTS = %0d, the 10-bit completion-timeout packet counters need <= 510",
            RX_MAX_PKTS);
+  end
 
   pcie_tl_fifo #(.WIDTH(11), .DEPTH(RX_MAX_PKTS)) u_len_fifo (
     .clk   (clk),

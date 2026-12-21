@@ -126,15 +126,16 @@ module pcie_tl_top
   localparam int CPL_BUDGET    = RX_FIFO_DEPTH
                                - 4 * (RX_PH_CREDITS + RX_NPH_CREDITS)
                                - 4 * (RX_PD_CREDITS + RX_NPD_CREDITS);
-  initial begin
-    // An Endpoint advertises infinite completion credits, so the RX buffer must
-    // absorb every completion of the largest read (1024 DW, split on 64B RCB):
-    // 1024 + 4 * (64 + 1) = 1284 DW. (The requester has no bypass for this.)
-    if (CPL_BUDGET < 1284)
-      $fatal(1, "pcie_tl_top: RX_FIFO_DEPTH too small: completion budget %0d DW < 1284 DW",
-             CPL_BUDGET);
-    if (BAR0_SIZE_LOG2 < 12)
-      $fatal(1, "pcie_tl_top: BAR0 must be at least 4KB");
+  // Elaboration-time checks: stop simulation and synthesis alike on a bad parameter.
+  // An Endpoint advertises infinite completion credits, so the RX buffer must
+  // absorb every completion of the largest read (1024 DW, split on 64B RCB):
+  // 1024 + 4 * (64 + 1) = 1284 DW. (The requester has no bypass for this.)
+  if (CPL_BUDGET < 1284) begin : g_chk_cpl_budget
+    $fatal(1, "pcie_tl_top: RX_FIFO_DEPTH too small: completion budget %0d DW < 1284 DW",
+           CPL_BUDGET);
+  end
+  if (BAR0_SIZE_LOG2 < 12) begin : g_chk_bar0_size
+    $fatal(1, "pcie_tl_top: BAR0 must be at least 4KB");
   end
 
   // ---------------------------------------------------------------------------
