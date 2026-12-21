@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="1030" viewBox="0 0 1300 1030" font-family="'Noto Sans TC','Noto Sans CJK TC','Microsoft JhengHei','PingFang TC','WenQuanYi Zen Hei',sans-serif">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker><marker id="ahp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5f3dc4"/></marker><marker id="ahk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="1300" height="1030" fill="#ffffff"/>
+<rect x="30" y="20" width="1240" height="130" rx="10" fill="#fff9db" stroke="#a07800" stroke-width="2"/>
+<text x="44" y="47" font-size="19" font-weight="bold" fill="#a07800">Link 側（RC 與 Data Link Layer；TB 裡由 link agent 扮演）</text>
+<rect x="30" y="185" width="1240" height="620" rx="10" fill="#f8f9fa" stroke="#495057" stroke-width="2"/>
+<text x="44" y="212" font-size="19" font-weight="bold" fill="#495057">pcie_tl_top</text>
+<rect x="30" y="840" width="1240" height="170" rx="10" fill="#ebfbee" stroke="#2b8a3e" stroke-width="2"/>
+<text x="44" y="867" font-size="19" font-weight="bold" fill="#2b8a3e">應用側（使用這顆 IP 的邏輯；TB 裡由 req / tgt agent 扮演）</text>
+<rect x="80" y="58" width="190" height="76" rx="6" fill="#fffdf0" stroke="#a07800" stroke-width="2"/>
+<text x="175.0" y="90.5" font-size="17" font-weight="bold" text-anchor="middle" fill="#1b1b1b">rx_*</text>
+<text x="175.0" y="113.5" font-size="15" font-weight="normal" text-anchor="middle" fill="#1b1b1b">RC → DUT 的 TLP</text>
+<rect x="290" y="58" width="190" height="76" rx="6" fill="#fffdf0" stroke="#a07800" stroke-width="2"/>
+<text x="385.0" y="90.5" font-size="17" font-weight="bold" text-anchor="middle" fill="#1b1b1b">fc_*_alloc</text>
+<text x="385.0" y="113.5" font-size="15" font-weight="normal" text-anchor="middle" fill="#1b1b1b">DUT 給 RC 的額度</text>
+<rect x="870" y="58" width="200" height="76" rx="6" fill="#fffdf0" stroke="#a07800" stroke-width="2"/>
+<text x="970.0" y="90.5" font-size="17" font-weight="bold" text-anchor="middle" fill="#1b1b1b">fc_*_limit / fc_inf</text>
+<text x="970.0" y="113.5" font-size="15" font-weight="normal" text-anchor="middle" fill="#1b1b1b">RC 給 DUT 的額度</text>
+<rect x="1085" y="58" width="175" height="76" rx="6" fill="#fffdf0" stroke="#a07800" stroke-width="2"/>
+<text x="1172.5" y="90.5" font-size="17" font-weight="bold" text-anchor="middle" fill="#1b1b1b">tx_*</text>
+<text x="1172.5" y="113.5" font-size="15" font-weight="normal" text-anchor="middle" fill="#1b1b1b">DUT → RC 的 TLP</text>
+<rect x="70" y="250" width="270" height="120" rx="6" fill="#eef3ff" stroke="#3b5bdb" stroke-width="2"/>
+<text x="205.0" y="281.5" font-size="19" font-weight="bold" text-anchor="middle" fill="#1b1b1b">pcie_tl_rx</text>
+<text x="205.0" y="304.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">RX FIFO、長度 FIFO</text>
+<text x="205.0" y="327.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">解析 TLP、分派</text>
+<text x="205.0" y="350.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">宣告 credit、偵測錯誤</text>
+<rect x="500" y="250" width="300" height="120" rx="6" fill="#eef3ff" stroke="#3b5bdb" stroke-width="2"/>
+<text x="650.0" y="281.5" font-size="19" font-weight="bold" text-anchor="middle" fill="#1b1b1b">pcie_tl_completer</text>
+<text x="650.0" y="304.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">處理 CfgRd0 / CfgWr0、MRd</text>
+<text x="650.0" y="327.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">產生 Cpl / CplD</text>
+<text x="650.0" y="350.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">（CplD 依 MPS 切割）</text>
+<rect x="950" y="250" width="280" height="120" rx="6" fill="#eef3ff" stroke="#3b5bdb" stroke-width="2"/>
+<text x="1090.0" y="281.5" font-size="19" font-weight="bold" text-anchor="middle" fill="#1b1b1b">pcie_tl_tx</text>
+<text x="1090.0" y="304.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">P / NP / Cpl 仲裁</text>
+<text x="1090.0" y="327.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">檢查 credit</text>
+<text x="1090.0" y="350.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">產生 header、送出 TLP</text>
+<rect x="430" y="480" width="310" height="120" rx="6" fill="#eef3ff" stroke="#3b5bdb" stroke-width="2"/>
+<text x="585.0" y="511.5" font-size="19" font-weight="bold" text-anchor="middle" fill="#1b1b1b">pcie_tl_cfg_space</text>
+<text x="585.0" y="534.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">Type 0 header + PCIe Capability</text>
+<text x="585.0" y="557.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">BAR0、Command、Device Control</text>
+<text x="585.0" y="580.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">設定值送給 RX / REQ / TX</text>
+<rect x="950" y="480" width="280" height="120" rx="6" fill="#eef3ff" stroke="#3b5bdb" stroke-width="2"/>
+<text x="1090.0" y="511.5" font-size="19" font-weight="bold" text-anchor="middle" fill="#1b1b1b">pcie_tl_requester</text>
+<text x="1090.0" y="534.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">應用端的 P / NP 佇列</text>
+<text x="1090.0" y="557.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">Tag 表</text>
+<text x="1090.0" y="580.5" font-size="16" font-weight="normal" text-anchor="middle" fill="#1b1b1b">Completion 緩衝預留</text>
+<rect x="40" y="885" width="150" height="80" rx="6" fill="#f4fff6" stroke="#2b8a3e" stroke-width="2"/>
+<text x="115.0" y="919.5" font-size="17" font-weight="bold" text-anchor="middle" fill="#1b1b1b">tgt_wr_*</text>
+<text x="115.0" y="942.5" font-size="15" font-weight="normal" text-anchor="middle" fill="#1b1b1b">BAR0 寫入</text>
+<rect x="215" y="885" width="185" height="80" rx="6" fill="#f4fff6" stroke="#2b8a3e" stroke-width="2"/>
+<text x="307.5" y="919.5" font-size="17" font-weight="bold" text-anchor="middle" fill="#1b1b1b">cpl_*</text>
+<text x="307.5" y="942.5" font-size="15" font-weight="normal" text-anchor="middle" fill="#1b1b1b">收到的 Completion</text>
+<rect x="665" y="885" width="215" height="80" rx="6" fill="#f4fff6" stroke="#2b8a3e" stroke-width="2"/>
+<text x="772.5" y="919.5" font-size="17" font-weight="bold" text-anchor="middle" fill="#1b1b1b">tgt_rd_* / tgt_rdata*</text>
+<text x="772.5" y="942.5" font-size="15" font-weight="normal" text-anchor="middle" fill="#1b1b1b">BAR0 讀取</text>
+<rect x="1010" y="885" width="190" height="80" rx="6" fill="#f4fff6" stroke="#2b8a3e" stroke-width="2"/>
+<text x="1105.0" y="919.5" font-size="17" font-weight="bold" text-anchor="middle" fill="#1b1b1b">req_* / wd_*</text>
+<text x="1105.0" y="942.5" font-size="15" font-weight="normal" text-anchor="middle" fill="#1b1b1b">發出 MWr / MRd</text>
+<path d="M175,134 L175,250" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="183" y="210" font-size="15" text-anchor="start" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">TLP 進來</text>
+<path d="M320,250 L320,134" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="328" y="210" font-size="15" text-anchor="start" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">歸還額度</text>
+<path d="M985,134 L985,250" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="977" y="210" font-size="15" text-anchor="end" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">可用額度</text>
+<path d="M1160,250 L1160,134" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="1168" y="210" font-size="15" text-anchor="start" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">TLP 出去</text>
+<path d="M340,285 L500,285" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="420" y="276" font-size="14" text-anchor="middle" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">np_req（NP 請求）</text>
+<path d="M500,340 L340,340" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="420" y="362" font-size="14" text-anchor="middle" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">np_rel（歸還 credit）</text>
+<path d="M800,310 L950,310" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="875" y="301" font-size="14" text-anchor="middle" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">cpl_desc</text>
+<text x="875" y="330" font-size="14" text-anchor="middle" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">+ data</text>
+<path d="M560,370 L560,480" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)" marker-start="url(#ahk)"/>
+<text x="568" y="430" font-size="15" text-anchor="start" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">cfg 讀寫</text>
+<path d="M770,370 L770,498 M770,512 L770,558 M770,572 L770,693 M770,707 L770,723 M770,737 L770,885" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)" marker-start="url(#ahk)"/>
+<text x="778" y="655" font-size="15" text-anchor="start" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">BAR0 讀（MRd）</text>
+<path d="M430,515 L290,515 L290,370" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="300" y="418" font-size="14" text-anchor="start" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">mem_en、bar0、</text>
+<text x="300" y="437" font-size="14" text-anchor="start" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">mps、completer_id</text>
+<path d="M240,370 L240,575 L430,575" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="335" y="567" font-size="14" text-anchor="middle" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">錯誤事件</text>
+<path d="M740,565 L950,565" fill="none" stroke="#5f3dc4" stroke-width="2" stroke-dasharray="8,5" marker-end="url(#ahp)"/>
+<text x="860" y="557" font-size="14" text-anchor="middle" fill="#5f3dc4" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">bus_master_en</text>
+<path d="M740,505 L880,505 L880,410 L985,410 L985,370" fill="none" stroke="#5f3dc4" stroke-width="2" stroke-dasharray="8,5" marker-end="url(#ahp)"/>
+<text x="888" y="460" font-size="14" text-anchor="start" fill="#5f3dc4" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">completer_id</text>
+<path d="M200,370 L200,700 L1000,700 L1000,600" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="560" y="692" font-size="14" text-anchor="middle" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">tag_free（這個 Tag 用完了，RX → REQ）</text>
+<path d="M1035,600 L1035,730 L170,730 L170,370" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="560" y="750" font-size="14" text-anchor="middle" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">tag_outstanding（哪些 Tag 在等回應，REQ → RX）</text>
+<path d="M1070,480 L1070,370" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="1078" y="432" font-size="14" text-anchor="start" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">MWr（P）</text>
+<path d="M1180,480 L1180,370" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="1188" y="432" font-size="14" text-anchor="start" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">MRd</text>
+<path d="M95,370 L95,885" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="103" y="780" font-size="14" text-anchor="start" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">MWr</text>
+<path d="M135,370 L135,835 L305,835 L305,885" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="220" y="827" font-size="14" text-anchor="middle" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">Cpl / CplD</text>
+<path d="M1105,885 L1105,600" fill="none" stroke="#333" stroke-width="2" marker-end="url(#ahk)"/>
+<text x="1113" y="790" font-size="15" text-anchor="start" fill="#7a2e00" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">請求</text>
+</svg>

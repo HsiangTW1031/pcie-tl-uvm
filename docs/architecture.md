@@ -62,6 +62,15 @@
 
 ## 2. 方塊圖
 
+![pcie_tl_top 方塊圖](img/architecture_block.svg)
+
+圖看不清楚的話，點圖片會在新分頁開原尺寸。它是 SVG 向量圖，用瀏覽器放大（Ctrl + 滾輪）也不會糊。
+
+看圖的方式：黃色是 Link 側，灰色框裡是 `pcie_tl_top` 的 5 個子模組，綠色是使用這顆 IP 的應用端。實線箭頭是資料或請求，紫色虛線是 cfg_space 送出去的控制訊號，雙箭頭表示雙向（讀寫）。線交叉的地方，直線會斷開一小段，表示兩條線沒有相連。
+
+<details>
+<summary>原本的 Mermaid 原始碼（同樣的連線，給想自己改圖的人）</summary>
+
 ```mermaid
 flowchart LR
   subgraph LINK["Link 側 (DLL 抽象)"]
@@ -107,6 +116,8 @@ flowchart LR
   CFG -->|completer_id| TX
   RX -->|err_ur, err_malformed, UR/CA cpl 事件| CFG
 ```
+
+</details>
 
 子模組一覽：
 
