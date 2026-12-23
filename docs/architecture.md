@@ -52,7 +52,9 @@
 | Power Management Capability、PM Message、ASPM | RTL 缺少 | 見 G-12 |
 | Message 接收處理 (Set_Slot_Power_Limit、Vendor Defined 等) | 一律靜默丟棄 | 見 G-11 |
 | Locked Transaction、I/O Space、Expansion ROM、多個 BAR、64-bit BAR | RTL 缺少，收到一律 UR | |
-| AtomicOp、DMWr、TLP Prefix、TPH、LTR、OBFF、IDO、ARI、SR-IOV | RTL 缺少，收到視為 Malformed | 見 G-16 |
+| AtomicOp、DMWr、TLP Prefix | RTL 缺少，收到視為 Malformed | 見 G-16 |
+| TPH、IDO | RTL 不使用。收到 TH = 1 或 Attr[2] (IDO) = 1 的 TLP 照一般 TLP 處理，不報錯；IDO 會複製到 Cpl | 見 5.2 |
+| LTR、OBFF、ARI、SR-IOV | RTL 缺少。LTR / OBFF 的 Message 收到會被丟棄 | 見 G-11 |
 | Completer Abort (CA) / CRS 回應 | RTL 缺少，target port 沒有錯誤輸入 | 見 G-22 |
 | Max_Read_Request_Size 限制 | Device Control 欄位可讀寫，但沒有任何邏輯使用 | 見 G-06 |
 | DL_Down 時重置 Configuration Space | RTL 缺少 | 見 G-04 |
@@ -346,6 +348,72 @@ Header DW 依照規格圖示排列，`bit[31:24]` 為 Byte 0。
 | 13:12 | Attr[1:0] | 只複製 | 請求為 0；Cpl 複製請求 |
 | 11:10 | AT | 否 | 0 |
 | 9:0 | Length | 是，0 代表 1024 DW | 依請求 |
+
+Header 欄位是封包內容，不是暫存器，所以沒有 RW / RO 這類存取屬性。上表的「RX 是否使用」和「TX 產生值」就是 header 欄位對應的資訊：收到時看不看這個欄位，送出時填什麼值。
+
+**DW0 欄位值的意思**
+
+Fmt (`[31:29]`)：`Fmt[1]` = 1 表示帶 payload，`Fmt[0]` = 1 表示 4DW header。
+
+| Fmt | 意思 | 本 IP |
+|---|---|---|
+| `000` | 3DW header，不帶資料 | 收、發 |
+| `001` | 4DW header，不帶資料 | 收；發 MRd 時，位址 ≥ 4 GB (`addr[63:32]` ≠ 0) 才用 |
+| `010` | 3DW header，帶資料 | 收、發 |
+| `011` | 4DW header，帶資料 | 收；發 MWr 時，位址 ≥ 4 GB 才用 |
+| `100` | TLP Prefix (接在 TLP 前面的額外 DW，不是 TLP 本體) | 收到判 Malformed |
+| `101`～`111` | 保留 | 收到判 Malformed |
+
+Type (`[28:24]`)：
+
+| Type | 名稱 |
+|---|---|
+| `00000` | Memory Request (MRd / MWr) |
+| `00001` | Memory Read Locked (MRdLk) |
+| `00010` | IO Request (IORd / IOWr) |
+| `00100` | Configuration Type 0 (CfgRd0 / CfgWr0) |
+| `00101` | Configuration Type 1 (CfgRd1 / CfgWr1) |
+| `01010` | Completion (Cpl / CplD) |
+| `01011` | Completion Locked (CplLk / CplDLk) |
+| `01100` / `01101` / `01110` | AtomicOp (FetchAdd / Swap / CAS)，本 IP 不支援 (G-16) |
+| `10rrr` | Message (Msg / MsgD)，`rrr` 是 routing 方式 |
+
+上表只列出和本 IP 有關的 Type，完整清單以 PCIe Base Spec 為準。
+
+Fmt 和 Type 合起來才決定是哪一種 TLP。RX 的判斷在 `pcie_tl_rx.sv:289-304`，下表的 `[31:24]` 是 `sop` 那一拍 `rx_data` / `tx_data` 最高 byte 的值：
+
+| `[31:24]` | Fmt | Type | TLP | 類別 | 本 IP 收到時 | 本 IP 會不會發 |
+|---|---|---|---|---|---|---|
+| `00` / `20` | `000` / `001` | `00000` | MRd (3DW / 4DW) | Non-Posted | 打中 BAR0：completer 回一個或多個 CplD (依 MPS 邊界切開)。沒打中 (含 Memory Space Enable = 0、位址 ≥ 4 GB)：回 UR 的 Cpl | 會 (應用端讀 Host) |
+| `40` / `60` | `010` / `011` | `00000` | MWr (3DW / 4DW) | Posted | 打中 BAR0：轉給 `tgt_wr_*`。沒打中：丟棄並報 UR。EP = 1：丟棄並報 poisoned。Length > MPS：Malformed | 會 (應用端寫 Host)。規格上 MSI 也是用 MWr 送，但本 IP 沒有 MSI (見 1.2) |
+| `01` / `21` | `000` / `001` | `00001` | MRdLk (3DW / 4DW) | Non-Posted | 回 UR (G-15) | 不會 |
+| `02` | `000` | `00010` | IORd | Non-Posted | 回 UR | 不會 |
+| `42` | `010` | `00010` | IOWr | Non-Posted | 回 UR | 不會 |
+| `04` | `000` | `00100` | CfgRd0 | Non-Posted | Function 0：回 CplD (1 DW)。Function ≠ 0：回 UR 的 Cpl。Length ≠ 1 或 TC ≠ 0：Malformed，不回 | 不會 |
+| `44` | `010` | `00100` | CfgWr0 | Non-Posted | Function 0 且 EP = 0：寫暫存器，回 Cpl。Function ≠ 0 或 EP = 1：不寫，回 UR 的 Cpl (見 3.5、9.4)。Length ≠ 1 或 TC ≠ 0：Malformed，不回 | 不會 |
+| `05` / `45` | `000` / `010` | `00101` | CfgRd1 / CfgWr1 | Non-Posted | 回 UR | 不會 |
+| `0A` | `000` | `01010` | Cpl (不帶資料) | Completion | 對得上 outstanding Tag：從 `cpl_*` 交給應用端，看 `cpl_status`。本 IP 只發 MRd，所以收到的 Cpl 都是 UR / CA 的回應。對不上：丟棄並報 Unexpected Completion | 會 (CfgWr0 的回應、所有 UR 回應) |
+| `4A` | `010` | `01010` | CplD (帶資料) | Completion | 對得上 outstanding Tag：資料從 `cpl_*` 交給應用端，EP = 1 時 `cpl_poisoned` = 1。對不上：丟棄並報 Unexpected Completion。Length > MPS：Malformed | 會 (MRd、CfgRd0 的回應) |
+| `30`～`37` / `70`～`77` | `001` / `011` | `10rrr` | Msg / MsgD | Posted | 丟棄，不報錯 (G-11)。Fmt 填成 3DW 的 `10`～`17` / `50`～`57` 也一樣丟棄，見下段 | 不會 (G-05) |
+| 其他 | | | 保留或不支援的組合 | | Malformed | |
+
+最後一列「其他」包括：4DW header 的 Cfg / IO / Cpl (`24`、`64`、`22`、`62`、`2A`、`6A` 等)、帶資料的 MRdLk (`41`、`61`)、AtomicOp (`4C`～`4E`、`6C`～`6E`，規格上應該回 UR，見 G-16)、CplLk / CplDLk (`0B`、`4B`；本 IP 不發 MRdLk，不該收到 locked Completion，見 G-15)，以及 Fmt 最高 bit 為 1 的值 (`80` 以上)。
+
+Message 的 Fmt 在規格上一定是 4DW (`001` / `011`)。RTL 只要 Fmt[2] = 0、Type 是 `10rrr` 就當 Message 丟棄，不檢查 Fmt[0]。但封包實際長度仍要和 Fmt 推算的 header 長度一致，不一致就判 Malformed。
+
+其他 DW0 欄位：
+
+| 欄位 | 值 | 意思 |
+|---|---|---|
+| TC `[22:20]` | `000`～`111` | Traffic Class，流量的分類標籤。系統用 TC/VC mapping 決定它走哪個 Virtual Channel，優先順序由 VC 仲裁決定，不是 TC 數字越大越優先。一般裝置只用 TC0。本 IP：CfgRd0 / CfgWr0 的 TC 必須是 0，否則判 Malformed；其他請求的 TC 只複製到 Cpl |
+| TH `[16]` | 0 / 1 | 1 = 帶 TLP Processing Hints。本 IP 不支援：送出固定 0；收到 TH = 1 不報錯，直接忽略 hint |
+| TD `[15]` | 0 / 1 | 1 = TLP 最後多 1 DW 的 ECRC digest |
+| EP `[14]` | 0 / 1 | 1 = Poisoned，資料是壞的，不要使用 (見 9.4) |
+| Attr[2] `[18]` | 0 / 1 | IDO (ID-based Ordering)：1 = 不同 Requester ID 的 TLP 之間可以不照順序 |
+| Attr[1] `[13]` | 0 / 1 | RO (Relaxed Ordering)：1 = 可以不照一般的 ordering 規則 |
+| Attr[0] `[12]` | 0 / 1 | NS (No Snoop)：1 = Host 存取記憶體時不用檢查 CPU cache |
+| AT `[11:10]` | `00` / `01` / `10` / `11` | Address Type：未轉換 / Translation Request / 已轉換 / 保留。用在 ATS，一般都是 `00` |
+| Length `[9:0]` | 1～1023，0 | 帶資料的 TLP：payload 的 DW 數。讀請求 (MRd、CfgRd0)：要讀的 DW 數，封包本身不帶資料。不帶資料的 Cpl：填 0。0 代表 1024 DW (4 KB) |
 
 **Memory / IO / Cfg Request**
 

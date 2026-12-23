@@ -218,10 +218,11 @@
 | `01` / `21` | 000 / 001 | 00001 | MRdLk 3DW / 4DW | Non-Posted | 收到回 UR |
 | `0A` / `4A` | 000 / 010 | 01010 | Cpl / CplD | Completion | 收、發 |
 | `30`～`37` / `70`～`77` | 001 / 011 | 10rrr | Msg / MsgD | Posted | 收到後丟棄 |
+| 其他 | | | 保留或不支援的組合 (例如 CplLk `0B` / `4B`、AtomicOp) | | 收到判 Malformed |
 
 Completion 的 [Status](#g-cpl-status) (`DW1[15:13]`)：`000` SC (成功)、`001` UR (Unsupported Request)、`010` CRS (Configuration Request Retry Status)、`100` [CA](#g-ca) (Completer Abort)。
 
-各類 TLP 怎麼處理，以 `rtl/pcie_tl_pkg.sv` 和 `docs/architecture.md` 3.5 為準。
+各類 TLP 怎麼處理，以 `rtl/pcie_tl_pkg.sv` 和 `docs/architecture.md` 3.5 為準。Fmt、Type 每個值的意思，以及所有組合 (包括錯誤情況) 的完整對照，見 `docs/architecture.md` 5.2。
 
 ## 這份 IP 在 PCIe 世代中的位置
 
